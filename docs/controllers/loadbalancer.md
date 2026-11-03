@@ -748,6 +748,7 @@ The `stateless-load-balancer` binary accepts the following flags:
 | `--gateway-namespace` | `MERIDIO_GATEWAY_NAMESPACE` | *(required)* | Namespace of the Gateway |
 | `--pod-ips` | `POD_IPS` | *(required)* | Pod IPs (downward API `status.podIPs`), comma-separated. The first entry identifies the primary interface for the primary egress guard. |
 | `--nfqueue` | `MERIDIO_NFQUEUE` | `"0:3"` | Netfilter queue range used by NFQLB |
+| `--fwmark-base` | `MERIDIO_FWMARK_BASE` | `5000` | Base fwmark for packet marking and policy routing. Layout: `+0`=no-flow drop, `+1`=no-targets drop, `+2..`=per-target marks (see [Offset Allocation](#offset-allocation)). Must be `>= 1` (fwmark 0 means "no mark"); all fwmarks are subject to the hard upper limit of `100000`. |
 | `--readiness-dir` | `MERIDIO_READINESS_DIR` | `/var/run/meridio` | Directory where LB readiness files are written. Empty string disables readiness signaling. |
 | `--health-probe-bind-address` | `MERIDIO_PROBE_ADDR` | `:8081` | Address the health/ready probe endpoint binds to |
 | `--log-level` | `MERIDIO_LOG_LEVEL` | `info` | Log level (`debug`, `info`, `warn`, `error`) |
@@ -758,6 +759,8 @@ The `stateless-load-balancer` binary accepts the following flags:
 | `--metrics-cert-path` | `MERIDIO_METRICS_CERT_PATH` | `""` | Directory containing the metrics server TLS certificate |
 | `--metrics-cert-name` | `MERIDIO_METRICS_CERT_NAME` | `tls.crt` | Filename of the metrics server certificate |
 | `--metrics-cert-key` | `MERIDIO_METRICS_CERT_KEY` | `tls.key` | Filename of the metrics server private key |
+| `--metrics-prefix` | `MERIDIO_METRICS_PREFIX` | `meridio_2` | Prefix for custom metric names. Lowercase letter first, then lowercase letters/digits/underscores; max 10 chars. |
+| `--metrics-collect-timeout` | `MERIDIO_METRICS_COLLECT_TIMEOUT` | `5s` | Time limit for the nfqlb reads (flow-list/show) during one scrape. Only the nfqlb collector uses it. Keep below Prometheus's `scrape_timeout` (default 10s). |
 | `--enable-http2` | `MERIDIO_ENABLE_HTTP2` | `false` | Enable HTTP/2 for metrics and webhook servers |
 | `--cache-sync-timeout` | `MERIDIO_CACHE_SYNC_TIMEOUT` | `2m` | Time limit for the initial informer cache sync. Raise for large deployments — see [Scale Tuning](../operations/scale-tuning.md). `0` falls back to the controller-runtime default (2m). |
 | `--kube-api-qps` | `MERIDIO_KUBE_API_QPS` | `-1` (disabled) | Sustained client-side request rate towards the API server. Passed through to client-go's [`rest.Config.QPS`](https://pkg.go.dev/k8s.io/client-go/rest#Config). Values `<= 0` disable client-side rate limiting, relying on server-side API Priority and Fairness. Not a remedy for a slow cache sync — see [Scale Tuning](../operations/scale-tuning.md). |
@@ -765,15 +768,12 @@ The `stateless-load-balancer` binary accepts the following flags:
 
 ### NFQLB Internal Defaults
 
-The following NFQLB parameters are compiled-in defaults. Most are not exposed as
-CLI flags; the exception is the fwmark base, which is configurable via
-`--fwmark-base` / `MERIDIO_FWMARK_BASE`.
+The following NFQLB parameters are compiled-in defaults (not exposed as CLI flags):
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | Queue length | `1024` | Netfilter queue packet buffer length |
-| Fwmark base | `5000` | Base fwmark (`--fwmark-base`). Layout: `+0`=no-flow drop, `+1`=no-targets drop, `+2..`=per-target marks |
-| Starting offset | `5002` | First fwmark used for instance/target allocation = `fwmarkBase+2` (`startingOffset()`) |
+| Starting offset | `5002` | First fwmark used for instance/target allocation = `--fwmark-base` + 2 (`startingOffset()`) |
 | Max targets (nfqlb internal) | `100` | nfqlb package default; overridden by `DefaultMaglevMaxEndpoints` (102) from DG API |
 | Maglev M multiplier | `100` | Maglev hash table size = maxTargets × 100 |
 | Max offset | `100000` | Upper bound for fwmark allocation range |
