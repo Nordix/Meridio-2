@@ -224,7 +224,7 @@ No GatewayRouter configuration is required to enable this — acceptance of non-
 
 ### BGP Authentication (TCP-AO)
 
-The router controller supports TCP Authentication Option ([RFC 5925](https://datatracker.ietf.org/doc/html/rfc5925)) for securing BGP sessions. TCP-AO replaces the deprecated TCP MD5 option with stronger cryptographic algorithms and key rotation support.
+The router controller supports TCP Authentication Option ([RFC 5925](https://datatracker.ietf.org/doc/html/rfc5925)) for securing BGP sessions. TCP-AO replaces the deprecated TCP MD5 option with stronger cryptographic algorithms and key rotation support. For the operational procedure of rotating keys without dropping the session, see [TCP-AO key rotation](../operations/tcp-ao-key-rotation.md).
 
 **Configuration**: Authentication is configured per GatewayRouter via `spec.bgp.authentication`, a discriminated union. The required `type` field selects the mechanism and names the matching per-mechanism field: `type: TCPAO` selects TCP-AO and requires the `tcpAo` field below it. This shape keeps the API open for adding further mechanisms as a new `type` enum value plus its own per-mechanism field, without breaking existing objects or requiring a new API version. The deprecated MD5 (RFC2385) mechanism, documented below, is the second defined member; prefer TCP-AO.
 
@@ -303,7 +303,7 @@ This means there can be a **delay** between modifying authentication configurati
 
 ### BGP Authentication (MD5) — DEPRECATED
 
-> **Deprecated.** MD5 ([RFC 2385](https://datatracker.ietf.org/doc/html/rfc2385)) is a weak, legacy mechanism with known cryptographic shortcomings and **no key rotation**. It is superseded by TCP-AO (RFC 5925). Use MD5 only when a remote BGP peer cannot support TCP-AO, and prefer TCP-AO for all new deployments.
+> **Deprecated.** MD5 ([RFC 2385](https://datatracker.ietf.org/doc/html/rfc2385)) is a weak, legacy mechanism with known cryptographic shortcomings and **no key rotation**. It is superseded by TCP-AO (RFC 5925). Use MD5 only when a remote BGP peer cannot support TCP-AO, and prefer TCP-AO for all new deployments. For the operational procedure, see [BGP MD5 authentication (deprecated)](../operations/bgp-md5-deprecated.md).
 
 MD5 is the second member of the `spec.bgp.authentication` discriminated union. It is selected with `type: MD5` and configured with a single Secret reference (there is no keychain and no key ID):
 
