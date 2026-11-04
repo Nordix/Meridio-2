@@ -170,6 +170,7 @@ it fits:
 * [BGP MD5 authentication (deprecated)](docs/operations/bgp-md5-deprecated.md)
 
 ### Development
+* [Contributing](CONTRIBUTING.md)
 * [Testing](docs/development/testing.md)
 * [Metrics](docs/development/metrics/README.md)
 * [Webhook testing](docs/development/webhook-testing.md)
