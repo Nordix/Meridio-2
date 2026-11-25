@@ -85,7 +85,10 @@ func NewRunCmd() *cobra.Command {
 
 			return nil
 		},
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			// Flags are parsed before RunE runs, so any error from here on is a
+			// runtime failure: print only the error, not the usage text.
+			cmd.SilenceUsage = true
 			return runRouter(cfg)
 		},
 	}

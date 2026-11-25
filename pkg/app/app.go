@@ -124,6 +124,9 @@ func NewCommand(additional ...ControllerSetup) *cobra.Command {
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// Flags are parsed before RunE runs, so any error from here on is a
+			// runtime failure: print only the error, not the usage text.
+			cmd.SilenceUsage = true
 			return run(cfg, additional...)
 		},
 	}
