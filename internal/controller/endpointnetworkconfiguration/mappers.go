@@ -25,6 +25,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
@@ -34,7 +35,7 @@ func (r *Reconciler) mapDGToPods(ctx context.Context, obj client.Object) []ctrl.
 	if !ok {
 		return nil
 	}
-	return r.podsForSelector(ctx, dg.Namespace, dg.Spec.Selector)
+	return r.podsForSelector(ctx, dg)
 }
 
 // mapGatewayToPods: Gateway changed → find DGs referencing this Gateway →
@@ -87,6 +88,8 @@ func (r *Reconciler) mapGatewayConfigToPods(ctx context.Context, obj client.Obje
 
 	var gwList gatewayv1.GatewayList
 	if err := r.List(ctx, &gwList, client.InNamespace(gwConfig.Namespace)); err != nil {
+		logf.FromContext(ctx).Error(err, "Failed to list Gateways in mapGatewayConfigToPods, enqueuing no Pods",
+			"gatewayConfig", client.ObjectKeyFromObject(gwConfig))
 		return nil
 	}
 
@@ -142,6 +145,8 @@ func (r *Reconciler) podsForGatewayKeys(ctx context.Context, gwKeys []client.Obj
 	// Find L34Routes referencing these Gateways → collect DG keys from backendRefs
 	var routeList meridio2v1alpha1.L34RouteList
 	if err := r.List(ctx, &routeList, listOpts...); err != nil {
+		logf.FromContext(ctx).Error(err, "Failed to list L34Routes in podsForGatewayKeys, enqueuing no Pods",
+			"gateways", gwKeys)
 		return nil
 	}
 
@@ -164,6 +169,8 @@ func (r *Reconciler) podsForGatewayKeys(ctx context.Context, gwKeys []client.Obj
 	// Find DGs with direct parentRefs to these Gateways
 	var dgList meridio2v1alpha1.DistributionGroupList
 	if err := r.List(ctx, &dgList, listOpts...); err != nil {
+		logf.FromContext(ctx).Error(err, "Failed to list DistributionGroups in podsForGatewayKeys, enqueuing no Pods",
+			"gateways", gwKeys)
 		return nil
 	}
 
@@ -197,7 +204,7 @@ func (r *Reconciler) podsForGatewayKeys(ctx context.Context, gwKeys []client.Obj
 		if !dgKeys[client.ObjectKeyFromObject(&dg)] {
 			continue
 		}
-		for _, req := range r.podsForSelector(ctx, dg.Namespace, dg.Spec.Selector) {
+		for _, req := range r.podsForSelector(ctx, &dg) {
 			podSet[req.NamespacedName] = true
 		}
 	}
@@ -209,18 +216,23 @@ func (r *Reconciler) podsForGatewayKeys(ctx context.Context, gwKeys []client.Obj
 	return requests
 }
 
-// podsForSelector lists Pods matching a label selector in the given namespace.
-func (r *Reconciler) podsForSelector(ctx context.Context, ns string, ls *metav1.LabelSelector) []ctrl.Request {
+// podsForSelector lists Pods matching the DistributionGroup's selector in the DG's namespace.
+func (r *Reconciler) podsForSelector(ctx context.Context, dg *meridio2v1alpha1.DistributionGroup) []ctrl.Request {
+	ls := dg.Spec.Selector
 	if ls == nil {
 		return nil // nil selector = match nothing (DG controller convention)
 	}
 	selector, err := metav1.LabelSelectorAsSelector(ls)
 	if err != nil {
+		logf.FromContext(ctx).V(1).Info("Skipping selector in podsForSelector: invalid label selector, enqueuing no Pods",
+			"distGroup", client.ObjectKeyFromObject(dg), "selector", ls.String(), "error", err)
 		return nil
 	}
 
 	var podList corev1.PodList
-	if err := r.List(ctx, &podList, client.InNamespace(ns), client.MatchingLabelsSelector{Selector: selector}); err != nil {
+	if err := r.List(ctx, &podList, client.InNamespace(dg.Namespace), client.MatchingLabelsSelector{Selector: selector}); err != nil {
+		logf.FromContext(ctx).Error(err, "Failed to list Pods in podsForSelector, enqueuing no Pods",
+			"distGroup", client.ObjectKeyFromObject(dg), "selector", selector.String())
 		return nil
 	}
 
