@@ -266,6 +266,7 @@ When `--pod-cache-label` is configured (e.g., `meridio-2.nordix.org/managed=true
 | ENC create/update | API conflict (409) | Yes (`Requeue: true`) | Fast retry without backoff |
 | ENC create/update | Other API error | Yes (error return) | Transient |
 | ENC delete (non-running Pod) | API error | Yes (error return) | Transient |
+| Watch mapper List (Gateway, L34Route, DG, Pod) | Cache read fails (informer not started or not synced) | No — event dropped | Mappers cannot return errors; logged at `Error`. Caught up by the next event for the same objects, or the informer resync (default 10h) |
 
 ### Conflict Handling
 
