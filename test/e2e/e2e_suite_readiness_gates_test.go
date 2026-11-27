@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -90,7 +89,7 @@ var _ = Describe("Readiness Gates", Label(labelSuiteReadinessGates, labelDualSta
 				}
 				Expect(utils.ParseJSON(out, &p)).To(Succeed())
 
-				gateTypes := []string{}
+				gateTypes := make([]string, 0, len(p.Spec.ReadinessGates))
 				for _, g := range p.Spec.ReadinessGates {
 					gateTypes = append(gateTypes, g.ConditionType)
 				}
@@ -348,7 +347,7 @@ func rgGetLBIPs(iface string, ipv6 bool) []string {
 		return nil
 	}
 	var ips []string
-	for _, pod := range strings.Fields(out) {
+	for pod := range strings.FieldsSeq(out) {
 		ip := rgGetSinglePodIP(pod, iface, ipv6)
 		if ip != "" {
 			ips = append(ips, ip)

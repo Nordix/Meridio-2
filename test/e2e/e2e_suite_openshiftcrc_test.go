@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -135,7 +134,7 @@ var _ = Describe("OpenShift CRC", Label(labelSuiteOpenShiftCRC), Ordered, func()
 				out, err := utils.Run(cmd)
 				g.Expect(err).NotTo(HaveOccurred())
 				lines := utils.GetNonEmptyLines(out)
-				g.Expect(len(lines)).To(Equal(suite.targetReplicas))
+				g.Expect(lines).To(HaveLen(suite.targetReplicas))
 				for _, status := range lines {
 					g.Expect(status).To(Equal("True"))
 				}
@@ -227,28 +226,28 @@ var _ = Describe("OpenShift CRC", Label(labelSuiteOpenShiftCRC), Ordered, func()
 			lastingConn, lostConn, err := e2eutils.SendTraffic("100.0.0.1", 5000, "tcp", 100)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(len(lastingConn)).To(Equal(2), "expected 2 targets, got: %v", lastingConn)
+			Expect(lastingConn).To(HaveLen(2), "expected 2 targets, got: %v", lastingConn)
 		})
 
 		It("[IPv4] should distribute UDP traffic across targets", func() {
 			lastingConn, lostConn, err := e2eutils.SendTraffic("100.0.0.1", 5001, "udp", 100)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(len(lastingConn)).To(Equal(2), "expected 2 targets, got: %v", lastingConn)
+			Expect(lastingConn).To(HaveLen(2), "expected 2 targets, got: %v", lastingConn)
 		})
 
 		It("[IPv6] should distribute TCP traffic across targets", func() {
 			lastingConn, lostConn, err := e2eutils.SendTraffic("fd00:cafe:1::1", 5000, "tcp", 100)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(len(lastingConn)).To(Equal(2), "expected 2 targets, got: %v", lastingConn)
+			Expect(lastingConn).To(HaveLen(2), "expected 2 targets, got: %v", lastingConn)
 		})
 
 		It("[IPv6] should distribute UDP traffic across targets", func() {
 			lastingConn, lostConn, err := e2eutils.SendTraffic("fd00:cafe:1::1", 5001, "udp", 100)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(len(lastingConn)).To(Equal(2), "expected 2 targets, got: %v", lastingConn)
+			Expect(lastingConn).To(HaveLen(2), "expected 2 targets, got: %v", lastingConn)
 		})
 	})
 })

@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 package e2e
 
@@ -50,11 +49,9 @@ var sctpTestCases = []sctpSuiteTestCase{
 // "<Suite> > <Phase> > <spec>" with no wrapper level.
 func init() {
 	for _, suite := range sctpTestCases {
-		suite := suite
 		Describe(suite.name, Label(suite.suiteLabel, labelIPv4), Ordered, func() {
 			Context("Deployment", func() {
 				for _, gw := range suite.gateways {
-					gw := gw
 					It(fmt.Sprintf("[%s] should be Accepted", gw.name), func() {
 						Eventually(func(g Gomega) {
 							cmd := exec.Command("kubectl", "get", "gateway", gw.name, "-n", suite.namespace,
@@ -100,7 +97,6 @@ func init() {
 
 				It("should populate Gateway status.addresses with the VIPs", func() {
 					for _, gw := range suite.gateways {
-						gw := gw
 						Eventually(func(g Gomega) {
 							cmd := exec.Command("kubectl", "get", "gateway", gw.name, "-n", suite.namespace,
 								"-o", "jsonpath={.status.addresses[*].value}")
@@ -113,7 +109,6 @@ func init() {
 
 				It("should have DistributionGroups Available", func() {
 					for _, gw := range suite.gateways {
-						gw := gw
 						Eventually(func(g Gomega) {
 							cmd := exec.Command("kubectl", "get", "distg", gw.dgName, "-n", suite.namespace,
 								"-o", "jsonpath={.status.conditions[?(@.type=='Available')].status}")
@@ -130,13 +125,12 @@ func init() {
 							"-o", "jsonpath={range .items[*]}{.metadata.name}{\"\\n\"}{end}")
 						out, err := utils.Run(cmd)
 						g.Expect(err).NotTo(HaveOccurred())
-						g.Expect(len(utils.GetNonEmptyLines(out))).To(Equal(suite.targetReplicas))
+						g.Expect(utils.GetNonEmptyLines(out)).To(HaveLen(suite.targetReplicas))
 					}).Should(Succeed())
 				})
 
 				It("should create LoadBalancerEndpointSlices with Maglev IDs for each DistributionGroup", func() {
 					for _, gw := range suite.gateways {
-						gw := gw
 						Eventually(func(g Gomega) {
 							cmd := exec.Command("kubectl", "get", "lbeslice", "-n", suite.namespace,
 								"-l", fmt.Sprintf("meridio-2.nordix.org/distribution-group=%s", gw.dgName),
@@ -180,7 +174,7 @@ func init() {
 							"-o", "jsonpath={range .items[*]}{.metadata.name}{\"\\n\"}{end}")
 						out, err := utils.Run(cmd)
 						g.Expect(err).NotTo(HaveOccurred())
-						g.Expect(len(utils.GetNonEmptyLines(out))).To(Equal(suite.targetReplicas))
+						g.Expect(utils.GetNonEmptyLines(out)).To(HaveLen(suite.targetReplicas))
 					}).Should(Succeed())
 				})
 
@@ -191,7 +185,7 @@ func init() {
 						out, err := utils.Run(cmd)
 						g.Expect(err).NotTo(HaveOccurred())
 						lines := utils.GetNonEmptyLines(out)
-						g.Expect(len(lines)).To(Equal(suite.targetReplicas), "expected %d ENCs", suite.targetReplicas)
+						g.Expect(lines).To(HaveLen(suite.targetReplicas), "expected %d ENCs", suite.targetReplicas)
 						for _, status := range lines {
 							g.Expect(status).To(Equal("True"), "all ENCs should be Ready")
 						}
@@ -208,7 +202,6 @@ func init() {
 				})
 
 				for _, gw := range suite.gateways {
-					gw := gw
 					It(fmt.Sprintf("[%s] should answer ICMP ping on the VIP", gw.name), func() {
 						Expect(e2eutils.Ping(gw.vip)).To(Succeed())
 					})

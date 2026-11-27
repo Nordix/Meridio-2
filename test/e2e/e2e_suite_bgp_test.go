@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -56,11 +55,18 @@ import (
 // drive the shared VPN gateway, so the tree is Serial (never concurrent with
 // other specs under `ginkgo -p`) and Ordered (deterministic sequence). State is
 // fully restored via DeferCleanup.
+// bgpNamespace is the suite namespace, at file scope so the helpers below can
+// reach it (the ipv4-simple topology is shared with several other suites).
+const (
+	bgpNamespace   = "e2e-ipv4-simple"
+	bgpTargetLabel = "app=target-m"
+)
+
 var _ = Describe("BGP", Label(labelSuiteBGP, labelIPv4), Serial, Ordered, func() {
 	const (
-		namespace      = "e2e-ipv4-simple"
+		namespace      = bgpNamespace
 		targetApp      = "target-m"
-		targetLabel    = "app=target-m"
+		targetLabel    = bgpTargetLabel
 		targetReplicas = 2
 		vip            = "40.0.0.1"
 		prefix         = vip + "/32"
@@ -81,9 +87,9 @@ var _ = Describe("BGP", Label(labelSuiteBGP, labelIPv4), Serial, Ordered, func()
 			By("restoring target Deployment (scale back, re-mark ready)")
 			_ = bgpScaleDeployment(clientset, namespace, targetApp, targetReplicas)
 			Eventually(func() int {
-				return bgpCountReadyTargets(clientset, namespace, targetLabel)
+				return bgpCountReadyTargets(clientset)
 			}).WithTimeout(120 * time.Second).WithPolling(2 * time.Second).Should(Equal(targetReplicas))
-			_ = bgpExecAllTargets(clientset, namespace, targetLabel, "touch", "/tmp/ready")
+			_ = bgpExecAllTargets(clientset, "touch", "/tmp/ready")
 			Eventually(func(g Gomega) {
 				ok, err := e2eutils.VPNGatewayHasRoute(prefix)
 				g.Expect(err).NotTo(HaveOccurred(), "querying DCGW for %s failed", prefix)
@@ -117,8 +123,7 @@ var _ = Describe("BGP", Label(labelSuiteBGP, labelIPv4), Serial, Ordered, func()
 			Eventually(func(g Gomega) {
 				nextHops, err := e2eutils.VPNGatewayRouteNextHops(prefix)
 				g.Expect(err).NotTo(HaveOccurred(), "querying DCGW next-hops for %s failed", prefix)
-				g.Expect(len(nextHops)).To(BeNumerically(">=", 1),
-					"expected at least one ECMP next-hop for %s", prefix)
+				g.Expect(nextHops).ToNot(BeEmpty(), "expected at least one ECMP next-hop for %s", prefix)
 			}).WithTimeout(60 * time.Second).WithPolling(2 * time.Second).
 				Should(Succeed())
 		})
@@ -129,7 +134,7 @@ var _ = Describe("BGP", Label(labelSuiteBGP, labelIPv4), Serial, Ordered, func()
 
 			By("waiting for all target pods to terminate")
 			Eventually(func() int {
-				return bgpCountRunningTargets(clientset, namespace, targetLabel)
+				return bgpCountRunningTargets(clientset)
 			}).WithTimeout(60 * time.Second).WithPolling(2 * time.Second).Should(BeZero())
 
 			By("verifying the VIP is withdrawn from the DCGW")
@@ -145,7 +150,7 @@ var _ = Describe("BGP", Label(labelSuiteBGP, labelIPv4), Serial, Ordered, func()
 			By("restoring replicas so pods exist and are Ready again")
 			Expect(bgpScaleDeployment(clientset, namespace, targetApp, targetReplicas)).To(Succeed())
 			Eventually(func() int {
-				return bgpCountReadyTargets(clientset, namespace, targetLabel)
+				return bgpCountReadyTargets(clientset)
 			}).WithTimeout(120 * time.Second).WithPolling(2 * time.Second).Should(Equal(targetReplicas))
 
 			By("verifying the VIP is advertised again with ready pods")
@@ -164,11 +169,11 @@ var _ = Describe("BGP", Label(labelSuiteBGP, labelIPv4), Serial, Ordered, func()
 			// All endpoints go Ready=false, so the LB removes the lb-ready file and
 			// the router withdraws the VIP.
 			By("removing /tmp/ready on all target pods to fail their readiness probe")
-			Expect(bgpExecAllTargets(clientset, namespace, targetLabel, "rm", "-f", "/tmp/ready")).To(Succeed())
+			Expect(bgpExecAllTargets(clientset, "rm", "-f", "/tmp/ready")).To(Succeed())
 
 			By("waiting for all target pods to become NotReady (still Running)")
 			Eventually(func() int {
-				return bgpCountReadyTargets(clientset, namespace, targetLabel)
+				return bgpCountReadyTargets(clientset)
 			}).WithTimeout(60 * time.Second).WithPolling(2 * time.Second).Should(BeZero())
 
 			By("verifying the VIP is withdrawn from the DCGW")
@@ -182,11 +187,11 @@ var _ = Describe("BGP", Label(labelSuiteBGP, labelIPv4), Serial, Ordered, func()
 
 		It("should re-advertise the VIP to the DCGW when Pods become Ready again", func() {
 			By("re-creating /tmp/ready on all target pods to pass their readiness probe")
-			Expect(bgpExecAllTargets(clientset, namespace, targetLabel, "touch", "/tmp/ready")).To(Succeed())
+			Expect(bgpExecAllTargets(clientset, "touch", "/tmp/ready")).To(Succeed())
 
 			By("waiting for all target pods to become Ready")
 			Eventually(func() int {
-				return bgpCountReadyTargets(clientset, namespace, targetLabel)
+				return bgpCountReadyTargets(clientset)
 			}).WithTimeout(90 * time.Second).WithPolling(2 * time.Second).Should(Equal(targetReplicas))
 
 			By("verifying the VIP is re-advertised to the DCGW")
@@ -201,8 +206,7 @@ var _ = Describe("BGP", Label(labelSuiteBGP, labelIPv4), Serial, Ordered, func()
 			Eventually(func(g Gomega) {
 				nextHops, err := e2eutils.VPNGatewayRouteNextHops(prefix)
 				g.Expect(err).NotTo(HaveOccurred(), "querying DCGW next-hops for %s failed", prefix)
-				g.Expect(len(nextHops)).To(BeNumerically(">=", 1),
-					"expected at least one ECMP next-hop for %s after recovery", prefix)
+				g.Expect(nextHops).ToNot(BeEmpty(), "expected at least one ECMP next-hop for %s after recovery", prefix)
 			}).WithTimeout(90 * time.Second).WithPolling(2 * time.Second).
 				Should(Succeed())
 		})
@@ -225,9 +229,9 @@ func bgpScaleDeployment(clientset *kubernetes.Clientset, namespace, name string,
 
 // bgpCountRunningTargets returns the number of Pods matching the selector in the
 // Running phase.
-func bgpCountRunningTargets(clientset *kubernetes.Clientset, namespace, selector string) int {
-	pods, err := clientset.CoreV1().Pods(namespace).List(context.Background(), metav1.ListOptions{
-		LabelSelector: selector,
+func bgpCountRunningTargets(clientset *kubernetes.Clientset) int {
+	pods, err := clientset.CoreV1().Pods(bgpNamespace).List(context.Background(), metav1.ListOptions{
+		LabelSelector: bgpTargetLabel,
 	})
 	if err != nil {
 		return -1
@@ -243,9 +247,9 @@ func bgpCountRunningTargets(clientset *kubernetes.Clientset, namespace, selector
 
 // bgpCountReadyTargets returns the number of Pods matching the selector whose
 // PodReady condition is True.
-func bgpCountReadyTargets(clientset *kubernetes.Clientset, namespace, selector string) int {
-	pods, err := clientset.CoreV1().Pods(namespace).List(context.Background(), metav1.ListOptions{
-		LabelSelector: selector,
+func bgpCountReadyTargets(clientset *kubernetes.Clientset) int {
+	pods, err := clientset.CoreV1().Pods(bgpNamespace).List(context.Background(), metav1.ListOptions{
+		LabelSelector: bgpTargetLabel,
 	})
 	if err != nil {
 		return -1
@@ -264,16 +268,16 @@ func bgpCountReadyTargets(clientset *kubernetes.Clientset, namespace, selector s
 
 // bgpExecAllTargets runs a command in the example-target container of every Pod
 // matching the selector, returning an error if any exec fails.
-func bgpExecAllTargets(clientset *kubernetes.Clientset, namespace, selector string, args ...string) error {
-	pods, err := clientset.CoreV1().Pods(namespace).List(context.Background(), metav1.ListOptions{
-		LabelSelector: selector,
+func bgpExecAllTargets(clientset *kubernetes.Clientset, args ...string) error {
+	pods, err := clientset.CoreV1().Pods(bgpNamespace).List(context.Background(), metav1.ListOptions{
+		LabelSelector: bgpTargetLabel,
 	})
 	if err != nil {
 		return err
 	}
 	for i := range pods.Items {
 		pod := pods.Items[i].Name
-		cmdArgs := append([]string{"exec", "-n", namespace, pod, "-c", "example-target", "--"}, args...)
+		cmdArgs := append([]string{"exec", "-n", bgpNamespace, pod, "-c", "example-target", "--"}, args...)
 		if _, err := utils.Run(exec.Command("kubectl", cmdArgs...)); err != nil {
 			return fmt.Errorf("exec on %s failed: %w", pod, err)
 		}

@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -35,9 +34,13 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
+// resiliencyNamespace is the suite namespace, at file scope so the helpers
+// below can reach it (ipv4-simple is shared with several other suites).
+const resiliencyNamespace = "e2e-ipv4-simple"
+
 var _ = Describe("Resiliency", Label(labelSuiteResiliency, labelIPv4), Serial, Ordered, func() {
 	const (
-		namespace   = "e2e-ipv4-simple"
+		namespace   = resiliencyNamespace
 		gatewayName = "gw-m1"
 		vip         = "40.0.0.1"
 	)
@@ -62,7 +65,7 @@ var _ = Describe("Resiliency", Label(labelSuiteResiliency, labelIPv4), Serial, O
 		sllbPod = pods.Items[0].Name
 
 		// Verify the LB Pod is Ready before starting tests
-		Expect(isPodReady(clientset, namespace, sllbPod)).To(BeTrue(),
+		Expect(isPodReady(clientset, sllbPod)).To(BeTrue(),
 			"LB Pod %s should be Ready before test starts", sllbPod)
 
 		// Verify baseline traffic via the single LB Pod
@@ -72,7 +75,7 @@ var _ = Describe("Resiliency", Label(labelSuiteResiliency, labelIPv4), Serial, O
 
 	It("should recover after an NFQLB process kill", func() {
 		By("confirming Pod is Ready and traffic works before disruption")
-		Expect(isPodReady(clientset, namespace, sllbPod)).To(BeTrue())
+		Expect(isPodReady(clientset, sllbPod)).To(BeTrue())
 		Expect(e2eutils.Ping(vip)).To(Succeed())
 
 		By("getting current restart count")
@@ -92,9 +95,9 @@ var _ = Describe("Resiliency", Label(labelSuiteResiliency, labelIPv4), Serial, O
 
 		By("verifying Pod transitions through not-Ready state")
 		notReadySeen := false
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			time.Sleep(3 * time.Second)
-			if !isPodReady(clientset, namespace, sllbPod) {
+			if !isPodReady(clientset, sllbPod) {
 				notReadySeen = true
 				break
 			}
@@ -112,7 +115,7 @@ var _ = Describe("Resiliency", Label(labelSuiteResiliency, labelIPv4), Serial, O
 
 		By("waiting for Pod to become Ready again")
 		Eventually(func() bool {
-			return isPodReady(clientset, namespace, sllbPod)
+			return isPodReady(clientset, sllbPod)
 		}).WithTimeout(60 * time.Second).WithPolling(2 * time.Second).
 			Should(BeTrue())
 
@@ -136,8 +139,8 @@ func getContainerRestarts(clientset *kubernetes.Clientset, namespace, podName, c
 	return -1
 }
 
-func isPodReady(clientset *kubernetes.Clientset, namespace, podName string) bool {
-	pod, err := clientset.CoreV1().Pods(namespace).Get(context.Background(), podName, metav1.GetOptions{})
+func isPodReady(clientset *kubernetes.Clientset, podName string) bool {
+	pod, err := clientset.CoreV1().Pods(resiliencyNamespace).Get(context.Background(), podName, metav1.GetOptions{})
 	if err != nil {
 		return false
 	}

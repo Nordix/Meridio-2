@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 package utils
 
@@ -24,6 +23,12 @@ import (
 // "oc" equivalent) for suites where the VPN gateway runs as a Pod inside the
 // cluster (e.g., the OpenShift CRC suite).
 const E2EVPNGatewayExecEnv = "E2E_VPN_GATEWAY_EXEC"
+
+// ping binaries available in the VPN gateway image; IPv6 needs ping6.
+const (
+	pingIPv4Cmd = "ping"
+	pingIPv6Cmd = "ping6"
+)
 
 // vpnGatewayExecPrefix returns the shell command prefix used to run a command
 // against the VPN gateway (Docker container or in-cluster Pod), honoring
@@ -167,9 +172,9 @@ func extractJSONObject(b []byte) []byte {
 
 // Ping sends ICMP echo from the VPN gateway to the given VIP.
 func Ping(vip string) error {
-	pingCmd := "ping"
+	pingCmd := pingIPv4Cmd
 	if strings.Contains(vip, ":") {
-		pingCmd = "ping6"
+		pingCmd = pingIPv6Cmd
 	}
 	cmdStr := fmt.Sprintf("%s %s -c 3 -W 2 %s", vpnGatewayExecPrefix(), pingCmd, vip)
 	cmd := exec.Command("/bin/sh", "-c", cmdStr)
@@ -401,15 +406,13 @@ func RunNetPerfMeterClient(cfg NetPerfMeterConfig) (*NetPerfMeterResult, error) 
 	}
 
 	result := &NetPerfMeterResult{RawOutput: string(out)}
-	if parseErr := parseNetPerfMeterOutput(result); parseErr != nil {
-		return result, fmt.Errorf("failed to parse output: %w", parseErr)
-	}
+	parseNetPerfMeterOutput(result)
 
 	return result, nil
 }
 
 // parseNetPerfMeterOutput extracts key metrics from NetPerfMeter output.
-func parseNetPerfMeterOutput(result *NetPerfMeterResult) error {
+func parseNetPerfMeterOutput(result *NetPerfMeterResult) {
 	lines := strings.Split(result.RawOutput, "\n")
 
 	// Parse "Bytes: X B" (may have trailing content like "-> Y B/s")
@@ -468,8 +471,6 @@ func parseNetPerfMeterOutput(result *NetPerfMeterResult) error {
 			}
 		}
 	}
-
-	return nil
 }
 
 // CheckSCTPAssociation checks if an SCTP association exists on vpn-gateway for the given port and local addresses.
@@ -625,7 +626,7 @@ func VPNGatewayRouteNextHops(prefix string) ([]string, error) {
 		return nil, nil
 	}
 	var nextHops []string
-	for _, line := range strings.Split(block, "\n") {
+	for line := range strings.SplitSeq(block, "\n") {
 		line = strings.TrimSpace(line)
 		// Next-hop lines look like: "via 169.254.10.1 on vlan1"
 		if !strings.HasPrefix(line, "via ") {
@@ -651,7 +652,7 @@ func VPNGatewayRouteNextHops(prefix string) ([]string, error) {
 func exactPrefixBlock(out, prefix string) (string, bool) {
 	var block []string
 	capturing := false
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		// A new route entry starts on a non-indented line whose first field is
 		// a network prefix (contains "/"). Continuation paths for the same
 		// prefix start with whitespace (empty network column) and must not
