@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -69,11 +68,9 @@ func parseSinceFromShowProtocols(showProtocols, gwName string) string {
 // "<Suite> > <Phase> > <spec>" with no wrapper level.
 func init() {
 	for _, suite := range tcpaoTestCases {
-		suite := suite
 		Describe(suite.name, Label(suite.suiteLabel, labelIPv4), Ordered, func() {
 			Context("Deployment", func() {
 				for _, gw := range suite.gateways {
-					gw := gw
 					It(fmt.Sprintf("[%s] should be Accepted", gw.name), func() {
 						Eventually(func(g Gomega) {
 							cmd := exec.Command("kubectl", "get", "gateway", gw.name, "-n", suite.namespace,
@@ -120,7 +117,6 @@ func init() {
 
 			Context("Authentication", func() {
 				for _, gw := range suite.gateways {
-					gw := gw
 					It(fmt.Sprintf("[%s] should have TCP-AO configured in BIRD", gw.name), func() {
 						Eventually(func(g Gomega) {
 							// Get pod name first since kubectl exec doesn't support -l
@@ -173,7 +169,6 @@ func init() {
 
 			Context("Traffic", func() {
 				for _, gw := range suite.gateways {
-					gw := gw
 					It(fmt.Sprintf("[%s] should answer ICMP ping on the VIP", gw.name), func() {
 						Eventually(func() error { return e2eutils.Ping(gw.vip) }).Should(Succeed())
 					})
@@ -182,7 +177,7 @@ func init() {
 						lastingConn, lostConn, err := e2eutils.SendTraffic(gw.vip, 5000, "tcp", 100)
 						Expect(err).NotTo(HaveOccurred())
 						Expect(lostConn).To(BeZero())
-						Expect(len(lastingConn)).To(Equal(gw.targets))
+						Expect(lastingConn).To(HaveLen(gw.targets))
 					})
 				}
 			})

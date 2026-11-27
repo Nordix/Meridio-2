@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -361,7 +360,7 @@ var _ = Describe("Traffic Exclusion", Label(labelSuiteTrafficExclusion, labelIPv
 				// slice the BeforeAll DeferCleanup relies on.
 				Eventually(func(g Gomega) {
 					pods := runningTargetPods()
-					g.Expect(len(pods)).To(Equal(baselineReplicas))
+					g.Expect(pods).To(HaveLen(baselineReplicas))
 					for _, pod := range pods {
 						g.Expect(setReady(pod, true)).To(Succeed())
 					}
@@ -381,8 +380,7 @@ var _ = Describe("Traffic Exclusion", Label(labelSuiteTrafficExclusion, labelIPv
 			By("discovering the scaled-up target Pods and marking them all Ready")
 			Eventually(func(g Gomega) {
 				scaledPods = runningTargetPods()
-				g.Expect(len(scaledPods)).To(Equal(scaledCount),
-					"expected %d running target Pods after scale-up", scaledCount)
+				g.Expect(scaledPods).To(HaveLen(scaledCount), "expected %d running target Pods after scale-up", scaledCount)
 				for _, pod := range scaledPods {
 					g.Expect(setReady(pod, true)).To(Succeed())
 				}

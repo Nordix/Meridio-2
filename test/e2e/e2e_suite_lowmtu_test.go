@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -52,7 +51,6 @@ var _ = Describe(lowMTUTestCase.name, Label(lowMTUTestCase.suiteLabel, labelIPv4
 
 	Context("Deployment", func() {
 		for _, gw := range suite.gateways {
-			gw := gw
 			It(fmt.Sprintf("[%s] should be Accepted", gw.name), func() {
 				Eventually(func(g Gomega) {
 					cmd := exec.Command("kubectl", "get", "gateway", gw.name, "-n", suite.namespace,
@@ -85,7 +83,6 @@ var _ = Describe(lowMTUTestCase.name, Label(lowMTUTestCase.suiteLabel, labelIPv4
 		})
 
 		for _, gw := range suite.gateways {
-			gw := gw
 			It(fmt.Sprintf("[%s] should answer ICMP ping on the VIP", gw.name), func() {
 				Eventually(func() error { return e2eutils.Ping(gw.vip) }).
 					WithTimeout(30 * time.Second).Should(Succeed())
@@ -93,7 +90,6 @@ var _ = Describe(lowMTUTestCase.name, Label(lowMTUTestCase.suiteLabel, labelIPv4
 		}
 
 		for _, gw := range suite.gateways {
-			gw := gw
 			It(fmt.Sprintf("[%s] should return ICMP Frag Needed from the VIP (1400 bytes > 1200 MTU)", gw.name), func() {
 				// 1400 payload + 28 headers = 1428 > 1200 MTU.
 				// LB must return ICMP Frag Needed with VIP as source (not LB pod IP).

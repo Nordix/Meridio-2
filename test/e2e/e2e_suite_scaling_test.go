@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 package e2e
 
@@ -168,7 +167,7 @@ func scaleTargets(replicas int) {
 		out, err := utils.Run(cmd)
 		g.Expect(err).NotTo(HaveOccurred())
 		lines := utils.GetNonEmptyLines(out)
-		g.Expect(len(lines)).To(Equal(replicas), "expected %d ENCs", replicas)
+		g.Expect(lines).To(HaveLen(replicas), "expected %d ENCs", replicas)
 		for _, status := range lines {
 			g.Expect(status).To(Equal("True"))
 		}
@@ -183,7 +182,7 @@ func maxTargetRestartCount(g Gomega) int {
 	out, err := utils.Run(cmd)
 	g.Expect(err).NotTo(HaveOccurred())
 	maxCount := 0
-	for _, f := range strings.Fields(strings.TrimSpace(out)) {
+	for f := range strings.FieldsSeq(strings.TrimSpace(out)) {
 		var n int
 		if _, scanErr := fmt.Sscanf(f, "%d", &n); scanErr == nil && n > maxCount {
 			maxCount = n
@@ -271,8 +270,7 @@ func scaleStep(oldN, newN int) {
 			// not bounded; only require that traffic kept flowing — connections
 			// were served by endpoints through the transition. Steady-state
 			// correctness is asserted by the distribution spec below.
-			Expect(len(hosts)).To(BeNumerically(">", 0),
-				"%s %d->%d on %s: no traffic was served during the scale (hosts: %v)",
+			Expect(hosts).ToNot(BeEmpty(), "%s %d->%d on %s: no traffic was served during the scale (hosts: %v)",
 				gw.family, oldN, newN, gw.name, hosts)
 		}
 	})
@@ -280,7 +278,6 @@ func scaleStep(oldN, newN int) {
 	It(fmt.Sprintf("should load balance new connections across the %d endpoints", newN), func() {
 		wantCoverage := minCoverage(newN)
 		for _, gw := range scalingGateways {
-			gw := gw
 			By(fmt.Sprintf("sending fresh %s traffic to %s (%s)", gw.family, gw.name, gw.vip))
 			// Retry: after a scale, the LB data plane (endpoint slices -> nfqlb
 			// Maglev table) may take a moment to converge to the new endpoint
@@ -311,7 +308,6 @@ var _ = Describe("Endpoint Scaling", Label(labelSuiteScaling, labelDualStack), S
 	BeforeAll(func() {
 		By("verifying gateways are Programmed")
 		for _, gw := range []string{"gw-bds1", "gw-bds2"} {
-			gw := gw
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "get", "gateway", gw, "-n", scalingNamespace,
 					"-o", "jsonpath={.status.conditions[?(@.type=='Programmed')].status}")
@@ -323,7 +319,6 @@ var _ = Describe("Endpoint Scaling", Label(labelSuiteScaling, labelDualStack), S
 
 		By("verifying DistributionGroups are Available")
 		for _, dg := range []string{"dg-bds1", "dg-bds2"} {
-			dg := dg
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "get", "distg", dg, "-n", scalingNamespace,
 					"-o", "jsonpath={.status.conditions[?(@.type=='Available')].status}")
@@ -338,7 +333,6 @@ var _ = Describe("Endpoint Scaling", Label(labelSuiteScaling, labelDualStack), S
 
 		By("waiting for VIP routes to propagate to the VPN gateway (both families)")
 		for _, gw := range scalingGateways {
-			gw := gw
 			Eventually(func() error { return e2eutils.Ping(gw.vip) }).Should(Succeed())
 		}
 	})

@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -103,8 +102,7 @@ var _ = Describe("Any Port Conversion", Label(labelSuiteAnyPort, labelIPv4), Ser
 			lastingConn, lostConn, err := e2eutils.SendTraffic(vip, tcpPort, "tcp", 100)
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(lostConn).To(BeZero(), "no connections should be lost with an \"any\" port match")
-			g.Expect(len(lastingConn)).To(BeNumerically(">", 0),
-				"traffic should be served by at least one target (got: %v)", lastingConn)
+			g.Expect(lastingConn).ToNot(BeEmpty(), "traffic should be served by at least one target (got: %v)", lastingConn)
 		}).WithTimeout(60 * time.Second).WithPolling(3 * time.Second).Should(Succeed())
 	})
 })

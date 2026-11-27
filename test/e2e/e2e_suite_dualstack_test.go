@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 package e2e
 
@@ -162,7 +161,7 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 				out, err := utils.Run(cmd)
 				g.Expect(err).NotTo(HaveOccurred())
 				lines := utils.GetNonEmptyLines(out)
-				g.Expect(len(lines)).To(Equal(suite.targetReplicas))
+				g.Expect(lines).To(HaveLen(suite.targetReplicas))
 				for _, status := range lines {
 					g.Expect(status).To(Equal("True"))
 				}
@@ -231,7 +230,7 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 				g.Expect(err).NotTo(HaveOccurred())
 
 				var tableID string
-				for _, line := range strings.Split(ruleOut, "\n") {
+				for line := range strings.SplitSeq(ruleOut, "\n") {
 					if strings.Contains(line, "40.0.0.1") && strings.Contains(line, "lookup") {
 						fields := strings.Fields(line)
 						for i, f := range fields {
@@ -352,28 +351,28 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 			lastingConn, lostConn, err := e2eutils.SendTraffic("fd00:cafe:4::1", 5000, "tcp", 100)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(len(lastingConn)).To(Equal(2), "expected 2 targets, got: %v", lastingConn)
+			Expect(lastingConn).To(HaveLen(2), "expected 2 targets, got: %v", lastingConn)
 		})
 
 		It("[IPv6] should distribute UDP traffic across targets", func() {
 			lastingConn, lostConn, err := e2eutils.SendTraffic("fd00:cafe:4::1", 5001, "udp", 100)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(len(lastingConn)).To(Equal(2), "expected 2 targets, got: %v", lastingConn)
+			Expect(lastingConn).To(HaveLen(2), "expected 2 targets, got: %v", lastingConn)
 		})
 
 		It("[IPv4] should distribute TCP traffic across targets", func() {
 			lastingConn, lostConn, err := e2eutils.SendTraffic("40.0.0.1", 5000, "tcp", 100)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(len(lastingConn)).To(Equal(2), "expected 2 targets, got: %v", lastingConn)
+			Expect(lastingConn).To(HaveLen(2), "expected 2 targets, got: %v", lastingConn)
 		})
 
 		It("[IPv4] should distribute UDP traffic across targets", func() {
 			lastingConn, lostConn, err := e2eutils.SendTraffic("40.0.0.1", 5001, "udp", 100)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(len(lastingConn)).To(Equal(2), "expected 2 targets, got: %v", lastingConn)
+			Expect(lastingConn).To(HaveLen(2), "expected 2 targets, got: %v", lastingConn)
 		})
 	})
 })

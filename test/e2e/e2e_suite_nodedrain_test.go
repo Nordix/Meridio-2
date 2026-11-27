@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -330,7 +329,6 @@ var _ = Describe("Node Drain", Label(labelSuiteNodeDrain, labelDualStack), Seria
 
 		By("verifying gateways are Programmed")
 		for _, gw := range []string{"gw-bds1", "gw-bds2"} {
-			gw := gw
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "get", "gateway", gw, "-n", scalingNamespace,
 					"-o", "jsonpath={.status.conditions[?(@.type=='Programmed')].status}")
@@ -342,7 +340,6 @@ var _ = Describe("Node Drain", Label(labelSuiteNodeDrain, labelDualStack), Seria
 
 		By("verifying DistributionGroups are Available")
 		for _, dg := range []string{"dg-bds1", "dg-bds2"} {
-			dg := dg
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "get", "distg", dg, "-n", scalingNamespace,
 					"-o", "jsonpath={.status.conditions[?(@.type=='Available')].status}")
@@ -358,7 +355,6 @@ var _ = Describe("Node Drain", Label(labelSuiteNodeDrain, labelDualStack), Seria
 
 		By("waiting for VIP routes to propagate to the VPN gateway (both families)")
 		for _, gw := range scalingGateways {
-			gw := gw
 			Eventually(func() error { return e2eutils.Ping(gw.vip) }).Should(Succeed())
 		}
 	})
@@ -470,8 +466,7 @@ var _ = Describe("Node Drain", Label(labelSuiteNodeDrain, labelDualStack), Seria
 				// Stateless Maglev: established-flow disruption during the drain is
 				// expected and not bounded. Only require that traffic kept flowing
 				// through the transition (connections were served by endpoints).
-				Expect(len(hosts)).To(BeNumerically(">", 0),
-					"%s on %s: no traffic was served during the drain (hosts: %v)",
+				Expect(hosts).ToNot(BeEmpty(), "%s on %s: no traffic was served during the drain (hosts: %v)",
 					gw.family, gw.name, hosts)
 			}
 
@@ -487,7 +482,7 @@ var _ = Describe("Node Drain", Label(labelSuiteNodeDrain, labelDualStack), Seria
 				_, stillThere := nodes[selection.node]
 				g.Expect(stillThere).To(BeFalse(),
 					"no target endpoint should be scheduled on cordoned node %s", selection.node)
-				g.Expect(len(nodes)).To(BeNumerically(">", 0))
+				g.Expect(nodes).ToNot(BeEmpty())
 			}).WithTimeout(3 * time.Minute).Should(Succeed())
 
 			// Acceptance: data path restored (steady-state health + traffic).
