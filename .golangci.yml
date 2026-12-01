@@ -52,13 +52,14 @@ linters:
           - dupl
           - lll
         path: internal/*
-      # The e2e suites are built from repetitive kubectl/Eventually blocks and
-      # long one-line assertion messages; dupl and lll fire constantly on them
-      # without pointing at anything worth changing. Same exemption as internal/*.
+      # The test trees are built from repetitive kubectl/Eventually blocks, long
+      # one-line assertion messages and captured command output used as
+      # fixtures; dupl and lll fire constantly on them without pointing at
+      # anything worth changing. Same exemption as internal/*.
       - linters:
           - dupl
           - lll
-        path: test/e2e/*
+        path: test/*
     paths:
       - third_party$
       - builtin$

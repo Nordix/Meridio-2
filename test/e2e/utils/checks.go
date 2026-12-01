@@ -153,12 +153,11 @@ func ExpectENCsReady(namespace string, count int) {
 }
 
 // ExpectRunningPods asserts that exactly count Pods matching the label
-// selector are in phase Running, and returns nothing -- use RunningPodNames
-// when the names are needed.
+// selector are in phase Running.
 func ExpectRunningPods(namespace, label string, count int) {
 	GinkgoHelper()
 	Eventually(func(g Gomega) {
-		names, err := RunningPodNames(namespace, label)
+		names, err := runningPodNames(namespace, label)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(names).To(HaveLen(count),
 			"expected %d Running Pods matching %q, got %v", count, label, names)
@@ -199,9 +198,9 @@ func ExpectTrafficDistributed(vip string, port int, protocol string, nconn, targ
 		"%s traffic to %s:%d should reach %d targets, got: %v", protocol, vip, port, targets, hosts)
 }
 
-// RunningPodNames returns the names of Pods matching the label selector that
+// runningPodNames returns the names of Pods matching the label selector that
 // are in phase Running.
-func RunningPodNames(namespace, label string) ([]string, error) {
+func runningPodNames(namespace, label string) ([]string, error) {
 	out, err := utils.Run(exec.Command("kubectl", "get", "pods", "-n", namespace,
 		"-l", label, "--field-selector=status.phase=Running",
 		"-o", "jsonpath={range .items[*]}{.metadata.name}{\"\\n\"}{end}"))
