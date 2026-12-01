@@ -176,12 +176,23 @@ func injectAndMeasure(podName string) time.Duration {
 	return detect
 }
 
+// bfdTestCase describes the topology for the shared Deployment phase. Built
+// from the constants above rather than restating them.
+var bfdTestCase = suiteTestCase{
+	name:           "BFD Detection",
+	namespace:      bfdNamespace,
+	targetApp:      bfdTargetApp,
+	targetReplicas: bfdTargetReplicas,
+	suiteLabel:     labelSuiteBFDDetection,
+	familyLabel:    labelIPv4,
+	dir:            "bfd-detection",
+	gateways: []gwTestCase{
+		{name: bfdGateway, vip: bfdVIP, targets: bfdTargetReplicas, dgName: bfdDG},
+	},
+}
+
 var _ = Describe("BFD Detection", Label(labelSuiteBFDDetection, labelIPv4), Serial, Ordered, func() {
-	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
-		Namespace:   bfdNamespace,
-		Gateways:    map[string][]string{bfdGateway: {bfdDG}},
-		TargetLabel: "app=" + bfdTargetApp,
-	})
+	e2eutils.DumpDiagnosticsOnFailure(bfdTestCase.diagnostics())
 
 	var (
 		pod         string
@@ -226,43 +237,7 @@ var _ = Describe("BFD Detection", Label(labelSuiteBFDDetection, labelIPv4), Seri
 	// setup failure (Gateway never Programmed, ENC never Ready, VIP
 	// unreachable) is caught here rather than surfacing as a confusing BGP
 	// timeout in the phases below. Runs first thanks to Ordered.
-	Context("Deployment", func() {
-		It("should have the Gateway Accepted", func() {
-			e2eutils.ExpectGatewayCondition(bfdNamespace, bfdGateway, "Accepted")
-		})
-
-		It("should have the Gateway Programmed", func() {
-			e2eutils.ExpectGatewayCondition(bfdNamespace, bfdGateway, "Programmed")
-		})
-
-		It("should deploy an LB Pod", func() {
-			e2eutils.ExpectLBPodsRunning(bfdNamespace, bfdGateway)
-		})
-
-		It("should have all LB Pod containers ready", func() {
-			e2eutils.ExpectLBPodContainersReady(bfdNamespace, bfdGateway)
-		})
-
-		It("should populate Gateway status.addresses with the VIP", func() {
-			e2eutils.ExpectGatewayAddresses(bfdNamespace, bfdGateway, bfdVIP)
-		})
-
-		It("should have the DistributionGroup Available", func() {
-			e2eutils.ExpectDistributionGroupsAvailable(bfdNamespace, bfdDG)
-		})
-
-		It(fmt.Sprintf("should create %s, one per target Pod", countOf(bfdTargetReplicas, "ENC")), func() {
-			e2eutils.ExpectENCCount(bfdNamespace, bfdTargetReplicas)
-		})
-
-		It(fmt.Sprintf("should have %s running", countOf(bfdTargetReplicas, "target Pod")), func() {
-			e2eutils.ExpectRunningPods(bfdNamespace, "app="+bfdTargetApp, bfdTargetReplicas)
-		})
-
-		It("should have all ENCs Ready", func() {
-			e2eutils.ExpectENCsReady(bfdNamespace, bfdTargetReplicas)
-		})
-	})
+	defineDeploymentPhase(bfdTestCase)
 
 	Context("Traffic", func() {
 		It("should answer ICMP ping on the VIP", func() {

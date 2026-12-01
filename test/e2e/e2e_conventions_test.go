@@ -59,6 +59,7 @@ const (
 	labelSuiteBGP                      = suiteLabelPrefix + "bgp"
 	labelSuiteClientV6                 = suiteLabelPrefix + "client-v6"
 	labelSuiteDualStackSimple          = suiteLabelPrefix + "dual-stack-simple"
+	labelSuiteIPv4Simple               = suiteLabelPrefix + "ipv4-simple"
 	labelSuiteLowMTU                   = suiteLabelPrefix + "low-mtu"
 	labelSuiteMD5                      = suiteLabelPrefix + "md5"
 	labelSuiteNodeDrain                = suiteLabelPrefix + "node-drain"
@@ -74,6 +75,7 @@ const (
 	labelSuiteSeparateAppnetworkV6     = suiteLabelPrefix + "separate-appnetwork-v6"
 	labelSuiteSeparateStaticAppnetwork = suiteLabelPrefix + "separate-static-appnetwork"
 	labelSuiteSharedAppnetwork         = suiteLabelPrefix + "shared-appnetwork"
+	labelSuiteSharedAppnetworkDS       = suiteLabelPrefix + "shared-appnetwork-ds"
 	labelSuiteTCPAO                    = suiteLabelPrefix + "tcp-ao"
 	labelSuiteTrafficExclusion         = suiteLabelPrefix + "traffic-exclusion"
 )
@@ -88,6 +90,7 @@ var allSuiteLabels = map[string]struct{}{
 	labelSuiteBGP:                      {},
 	labelSuiteClientV6:                 {},
 	labelSuiteDualStackSimple:          {},
+	labelSuiteIPv4Simple:               {},
 	labelSuiteLowMTU:                   {},
 	labelSuiteMD5:                      {},
 	labelSuiteNodeDrain:                {},
@@ -103,6 +106,7 @@ var allSuiteLabels = map[string]struct{}{
 	labelSuiteSeparateAppnetworkV6:     {},
 	labelSuiteSeparateStaticAppnetwork: {},
 	labelSuiteSharedAppnetwork:         {},
+	labelSuiteSharedAppnetworkDS:       {},
 	labelSuiteTCPAO:                    {},
 	labelSuiteTrafficExclusion:         {},
 }

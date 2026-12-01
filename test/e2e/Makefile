@@ -422,13 +422,20 @@ undeploy-tcp-ao: ## Undeploy tcp-ao topology.
 	$(KUBECTL) delete namespace $$NS --ignore-not-found=true
 
 #-------------------------------------------------------------------------------
-# Topology: ipv4-simple (shared; no spec tree of its own)
+# ipv4-simple  [shared topology; also reused by the suites below]
 #-------------------------------------------------------------------------------
 
+
+.PHONY: ipv4-simple
+ipv4-simple: deploy-ipv4-simple test-ipv4-simple ## Deploy and test ipv4-simple suite.
 
 .PHONY: deploy-ipv4-simple
 deploy-ipv4-simple: cluster ## Deploy ipv4-simple topology.
 	$(call deploy-suite,e2e-ipv4-simple,$(shell pwd)/suites/ipv4-simple,ipv4-simple,sllbr-gw-m1)
+
+.PHONY: test-ipv4-simple
+test-ipv4-simple: ## Run e2e tests for ipv4-simple suite.
+	$(call run-specs,suite:ipv4-simple)
 
 .PHONY: undeploy-ipv4-simple
 undeploy-ipv4-simple: ## Undeploy ipv4-simple topology.
@@ -670,7 +677,7 @@ test-robustness: ## Run e2e tests for robustness suite (fault injection).
 undeploy-robustness: undeploy-dual-stack-simple ## Undeploy dual-stack-simple topology (shared).
 
 #-------------------------------------------------------------------------------
-# Topology: shared-appnetwork-ds (shared; no spec tree of its own)
+# shared-appnetwork-ds  [shared topology; also reused by scaling and node-drain]
 #-------------------------------------------------------------------------------
 
 
@@ -678,9 +685,16 @@ undeploy-robustness: undeploy-dual-stack-simple ## Undeploy dual-stack-simple to
 # overlay). It is therefore mutually exclusive with the IPv4 shared-appnetwork
 # suite and cannot be deployed at the same time.
 
+.PHONY: shared-appnetwork-ds
+shared-appnetwork-ds: deploy-shared-appnetwork-ds test-shared-appnetwork-ds ## Deploy and test shared-appnetwork-ds suite.
+
 .PHONY: deploy-shared-appnetwork-ds
 deploy-shared-appnetwork-ds: cluster ## Deploy shared-appnetwork-ds topology.
 	$(call deploy-suite,e2e-shared-appnetwork-ds,$(shell pwd)/suites/shared-appnetwork-ds,shared-appnet-ds,sllbr-gw-bds1 sllbr-gw-bds2)
+
+.PHONY: test-shared-appnetwork-ds
+test-shared-appnetwork-ds: ## Run e2e tests for shared-appnetwork-ds suite.
+	$(call run-specs,suite:shared-appnetwork-ds)
 
 .PHONY: undeploy-shared-appnetwork-ds
 undeploy-shared-appnetwork-ds: ## Undeploy shared-appnetwork-ds topology.
