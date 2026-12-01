@@ -93,6 +93,7 @@ var _ = Describe("OpenShift CRC", Label(labelSuiteOpenShiftCRC), Ordered, func()
 		})
 
 		It("should have LB Pods with connectivity readiness gates", func() {
+			By("reading the readiness gates and conditions of each LB Pod")
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
 					"-l", "gateway.networking.k8s.io/gateway-name=gw-ocp",

@@ -94,6 +94,7 @@ func init() {
 			Context("Authentication", func() {
 				for _, gw := range suite.gateways {
 					It(fmt.Sprintf("[%s] should have TCP-AO configured in BIRD", gw.name), func() {
+						By("reading the rendered bird.conf from the router container")
 						Eventually(func(g Gomega) {
 							// Get pod name first since kubectl exec doesn't support -l
 							cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
@@ -121,6 +122,7 @@ func init() {
 						}).Should(Succeed())
 					})
 					It(fmt.Sprintf("[%s] should have the BGP session Established", gw.name), func() {
+						By("reading the BGP session state from BIRD")
 						Eventually(func(g Gomega) {
 							// Get pod name first since kubectl exec doesn't support -l
 							cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
@@ -272,7 +274,7 @@ func init() {
 						g.Expect(out).To(MatchRegexp(`RNext key:\s+2`))
 					}).Should(Succeed())
 
-					By("BGP is still up")
+					By("re-reading the BGP session state after the key rotation")
 					Eventually(func(g Gomega) {
 						cmd = exec.Command("kubectl", "exec", "-n", suite.namespace,
 							podName, "-c", "router", "--",
@@ -288,7 +290,7 @@ func init() {
 					showAfter, err := utils.Run(cmd)
 					Expect(err).NotTo(HaveOccurred())
 
-					By("BGP session was not re-established")
+					By("comparing the session uptime before and after the rotation")
 					sinceBefore := parseSinceFromShowProtocols(showBefore, gw.name)
 					sinceAfter := parseSinceFromShowProtocols(showAfter, gw.name)
 					Expect(sinceBefore).NotTo(Equal(""))

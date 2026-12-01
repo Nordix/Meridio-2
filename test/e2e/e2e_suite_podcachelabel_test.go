@@ -87,7 +87,7 @@ var _ = Describe("Pod Cache Label", Label(labelSuitePodCacheLabel, labelIPv4), O
 		It("should have the cache label on the LB Deployment Pods", func() {
 			ctx := context.Background()
 
-			// Find LB Pods for the gateway
+			By("finding the LB Pods for the gateway")
 			Eventually(func() bool {
 				pods, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
 					LabelSelector: fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", gatewayName),
@@ -108,7 +108,7 @@ var _ = Describe("Pod Cache Label", Label(labelSuitePodCacheLabel, labelIPv4), O
 		It("should create an ENC with non-empty next-hops for a labeled app Pod", func() {
 			ctx := context.Background()
 
-			// Wait for labeled Pod to be Running
+			By("waiting for the labeled app Pod to be Running")
 			Eventually(func() bool {
 				pods, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
 					LabelSelector: "variant=labeled",
@@ -121,7 +121,7 @@ var _ = Describe("Pod Cache Label", Label(labelSuitePodCacheLabel, labelIPv4), O
 			}).Should(BeTrue(),
 				"Labeled app Pod should be Running")
 
-			// Verify ENC exists with non-empty next-hops (proves LB Pod is visible)
+			By("verifying its ENC exists with non-empty next-hops")
 			Eventually(func() bool {
 				enc := &meridio2v1alpha1.EndpointNetworkConfiguration{}
 				if err := k8sClient.Get(ctx, types.NamespacedName{
@@ -144,7 +144,7 @@ var _ = Describe("Pod Cache Label", Label(labelSuitePodCacheLabel, labelIPv4), O
 		It("should not create an ENC for an unlabeled app Pod", func() {
 			ctx := context.Background()
 
-			// Wait for unlabeled Pod to be Running
+			By("waiting for the unlabeled app Pod to be Running")
 			var unlabeledPodName string
 			Eventually(func() bool {
 				pods, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
@@ -158,7 +158,7 @@ var _ = Describe("Pod Cache Label", Label(labelSuitePodCacheLabel, labelIPv4), O
 			}).Should(BeTrue(),
 				"Unlabeled app Pod should be Running")
 
-			// Verify ENC does NOT exist
+			By("verifying no ENC is created for it")
 			Consistently(func() error {
 				enc := &meridio2v1alpha1.EndpointNetworkConfiguration{}
 				return k8sClient.Get(ctx, types.NamespacedName{

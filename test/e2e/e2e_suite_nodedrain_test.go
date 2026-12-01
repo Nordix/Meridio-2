@@ -240,7 +240,7 @@ func selectDrainNode() (drainNodeSelection, error) {
 // targets, and controller-manager, to make the selected tier explainable in
 // test output.
 func logPodPlacement() {
-	By("current pod->node placement:")
+	By("recording the current pod->node placement")
 	for _, spec := range []struct{ ns, label, what string }{
 		{scalingNamespace, "gateway.networking.k8s.io/gateway-name=gw-bds1", "LB gw-bds1"},
 		{scalingNamespace, "gateway.networking.k8s.io/gateway-name=gw-bds2", "LB gw-bds2"},

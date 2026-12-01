@@ -142,6 +142,7 @@ var _ = Describe("Client IPv6", Label(labelSuiteClientV6, labelIPv6), Ordered, f
 			// would. Their first packets trigger concurrent VIP-sourced Neighbor
 			// Solicitations, and each Pod must still get its own Neighbor
 			// Advertisement (possibly after an ND retransmit).
+			By("starting a ctraffic client from every target Pod concurrently")
 			type result struct {
 				hosts map[string]int
 				lost  int
@@ -184,6 +185,7 @@ var _ = Describe("Client IPv6", Label(labelSuiteClientV6, labelIPv6), Ordered, f
 			// queue rule must not have counted anything. Without the ICMPv6 type filter
 			// it counts the Neighbor Advertisements and probes the LB sends to the VIP.
 			// Checked in the same spec so one run reports both symptoms.
+			By("reading the LB IPv6 output-rule counter")
 			queued, err := e2eutils.LBOutputIPv6QueuedPackets(namespace, lbPod)
 			Expect(err).NotTo(HaveOccurred())
 			if queued != queuedBaseline {

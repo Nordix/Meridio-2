@@ -77,6 +77,7 @@ func init() {
 			Context("Authentication", func() {
 				for _, gw := range suite.gateways {
 					It(fmt.Sprintf("[%s] should have MD5 configured in BIRD", gw.name), func() {
+						By("reading the rendered bird.conf from the router container")
 						Eventually(func(g Gomega) {
 							cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
 								"-l", fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", gw.name),
@@ -94,6 +95,7 @@ func init() {
 						}).Should(Succeed())
 					})
 					It(fmt.Sprintf("[%s] should have the BGP session Established", gw.name), func() {
+						By("reading the BGP session state from BIRD")
 						Eventually(func(g Gomega) {
 							cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
 								"-l", fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", gw.name),
