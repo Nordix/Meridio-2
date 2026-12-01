@@ -17,36 +17,6 @@ import (
 	"github.com/nordix/meridio-2/test/utils"
 )
 
-type gwTestCase struct {
-	name    string
-	vip     string
-	targets int
-	dgName  string
-}
-
-type suiteTestCase struct {
-	name           string
-	namespace      string
-	targetApp      string
-	targetReplicas int
-	gateways       []gwTestCase
-	// suiteLabel is the suite:<name> selector for this test case; see
-	// e2e_conventions_test.go. Table-driven files put it on the per-case
-	// container so each deployable topology stays independently selectable.
-	suiteLabel string
-	// familyLabel is the IP-family label for this test case, which selects the
-	// CI runner it belongs to.
-	familyLabel string
-	// dir is the suite directory under test/e2e/suites holding this topology's
-	// manifests. Named explicitly rather than derived from name or suiteLabel,
-	// since the suites reusing another topology (low-mtu, bgp, ...) break any
-	// such mapping.
-	dir string
-	// ipv6 marks a suite whose app network is IPv6, which selects `ip -6 rule`
-	// over `ip rule` when inspecting the sidecar's routing policy.
-	ipv6 bool
-}
-
 // appNetworkSuites are the app-network topologies, one spec tree each. IPv4 and
 // IPv6 entries share a single definition (defineAppNetworkSuite) because they
 // exercise identical behaviour on different address families.
@@ -106,21 +76,6 @@ var appNetworkSuites = []suiteTestCase{
 	},
 }
 
-// diagnostics describes this suite's data plane for the failure dump: each
-// gateway mapped to the DistributionGroup backing it, plus the target selector.
-// Derived from the table so a new suite gets the dump for free.
-func (s suiteTestCase) diagnostics() e2eutils.DataPlaneDiagnostics {
-	gateways := make(map[string][]string, len(s.gateways))
-	for _, gw := range s.gateways {
-		gateways[gw.name] = []string{gw.dgName}
-	}
-	return e2eutils.DataPlaneDiagnostics{
-		Namespace:   s.namespace,
-		Gateways:    gateways,
-		TargetLabel: "app=" + s.targetApp,
-	}
-}
-
 // sidecarIPRules returns `ip rule show` output from a target Pod's network
 // sidecar, for the address family the suite exercises.
 func sidecarIPRules(suite suiteTestCase, pod string) (string, error) {
@@ -139,87 +94,7 @@ func defineAppNetworkSuite(suite suiteTestCase) {
 	Describe(suite.name, Label(suite.suiteLabel, suite.familyLabel), Ordered, func() {
 		e2eutils.DumpDiagnosticsOnFailure(suite.diagnostics())
 
-		Context("Deployment", func() {
-			for _, gw := range suite.gateways {
-				It(fmt.Sprintf("[%s] should be Accepted", gw.name), func() {
-					e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Accepted")
-				})
-
-				It(fmt.Sprintf("[%s] should be Programmed", gw.name), func() {
-					e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Programmed")
-				})
-
-				It(fmt.Sprintf("[%s] should deploy an LB Pod", gw.name), func() {
-					e2eutils.ExpectLBPodsRunning(suite.namespace, gw.name)
-				})
-
-				It(fmt.Sprintf("[%s] should have all LB Pod containers ready", gw.name), func() {
-					e2eutils.ExpectLBPodContainersReady(suite.namespace, gw.name)
-				})
-			}
-
-			It("should populate Gateway status.addresses with the VIPs", func() {
-				for _, gw := range suite.gateways {
-					e2eutils.ExpectGatewayAddresses(suite.namespace, gw.name, gw.vip)
-				}
-			})
-
-			It("should have DistributionGroups Available", func() {
-				for _, gw := range suite.gateways {
-					e2eutils.ExpectDistributionGroupsAvailable(suite.namespace, gw.dgName)
-				}
-			})
-
-			It(fmt.Sprintf("should create %s, one per target Pod", countOf(suite.targetReplicas, "ENC")), func() {
-				e2eutils.ExpectENCCount(suite.namespace, suite.targetReplicas)
-			})
-
-			It("should create LoadBalancerEndpointSlices with Maglev IDs for each DistributionGroup", func() {
-				By("reading the LoadBalancerEndpointSlices for each DistributionGroup")
-				for _, gw := range suite.gateways {
-					Eventually(func(g Gomega) {
-						// Get LoadBalancerEndpointSlices for this DistributionGroup
-						cmd := exec.Command("kubectl", "get", "lbeslice", "-n", suite.namespace,
-							"-l", fmt.Sprintf("meridio-2.nordix.org/distribution-group=%s", gw.dgName),
-							"-o", "json")
-						out, err := utils.Run(cmd)
-						g.Expect(err).NotTo(HaveOccurred())
-
-						// Parse JSON to verify Maglev IDs
-						var result struct {
-							Items []struct {
-								Spec struct {
-									Endpoints []struct {
-										Target struct {
-											Name string `json:"name"`
-										} `json:"target"`
-										Identifier *int32 `json:"identifier"`
-									} `json:"endpoints"`
-								} `json:"spec"`
-							} `json:"items"`
-						}
-						err = utils.ParseJSON(out, &result)
-						g.Expect(err).NotTo(HaveOccurred())
-						g.Expect(result.Items).NotTo(BeEmpty(), "no LoadBalancerEndpointSlices found for %s", gw.dgName)
-
-						// Verify Maglev ID assigned for all endpoints
-						for _, slice := range result.Items {
-							for _, ep := range slice.Spec.Endpoints {
-								g.Expect(ep.Identifier).NotTo(BeNil(), "endpoint %s missing identifier", ep.Target.Name)
-							}
-						}
-					}).Should(Succeed())
-				}
-			})
-
-			It(fmt.Sprintf("should have %s running with a sidecar", countOf(suite.targetReplicas, "target Pod")), func() {
-				e2eutils.ExpectRunningPods(suite.namespace, "app="+suite.targetApp, suite.targetReplicas)
-			})
-
-			It("should have all ENCs Ready", func() {
-				e2eutils.ExpectENCsReady(suite.namespace, suite.targetReplicas)
-			})
-		})
+		defineDeploymentPhase(suite)
 
 		Context("Traffic", func() {
 			BeforeAll(func() {
