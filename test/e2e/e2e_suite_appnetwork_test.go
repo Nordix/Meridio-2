@@ -42,9 +42,8 @@ type suiteTestCase struct {
 	// since the suites reusing another topology (low-mtu, bgp, ...) break any
 	// such mapping.
 	dir string
-	// ipv6 marks a suite whose app network is IPv6: it selects `ip -6 rule`
-	// over `ip rule`, and an extra data-path convergence wait before traffic
-	// distribution is asserted.
+	// ipv6 marks a suite whose app network is IPv6, which selects `ip -6 rule`
+	// over `ip rule` when inspecting the sidecar's routing policy.
 	ipv6 bool
 }
 
@@ -270,29 +269,6 @@ func defineAppNetworkSuite(suite suiteTestCase) {
 				By("waiting for BGP routes to propagate to VPN gateway")
 				for _, gw := range suite.gateways {
 					Eventually(func() error { return e2eutils.Ping(gw.vip) }).Should(Succeed())
-				}
-
-				if !suite.ipv6 {
-					return
-				}
-				// IPv6 only: ICMP reachability lands before the LB data path has the
-				// full endpoint set programmed, so wait for TCP to actually spread
-				// across every target before asserting distribution.
-				By("waiting for IPv6 load balancing path to converge")
-				for _, gw := range suite.gateways {
-					Eventually(func() error {
-						lasting, lost, err := e2eutils.SendTraffic(gw.vip, 5000, "tcp", 100)
-						if err != nil {
-							return err
-						}
-						if lost > 0 {
-							return fmt.Errorf("%d connections lost", lost)
-						}
-						if len(lasting) < gw.targets {
-							return fmt.Errorf("expected %d targets, got %d", gw.targets, len(lasting))
-						}
-						return nil
-					}).WithTimeout(60 * time.Second).WithPolling(5 * time.Second).Should(Succeed())
 				}
 			})
 
