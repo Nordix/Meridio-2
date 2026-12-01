@@ -308,25 +308,11 @@ var _ = Describe("Endpoint Scaling", Label(labelSuiteScaling, labelDualStack), S
 	BeforeAll(func() {
 		By("verifying gateways are Programmed")
 		for _, gw := range []string{"gw-bds1", "gw-bds2"} {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", gw, "-n", scalingNamespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Programmed')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
+			e2eutils.ExpectGatewayCondition(scalingNamespace, gw, "Programmed")
 		}
 
 		By("verifying DistributionGroups are Available")
-		for _, dg := range []string{"dg-bds1", "dg-bds2"} {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "distg", dg, "-n", scalingNamespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Available')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
-		}
+		e2eutils.ExpectDistributionGroupsAvailable(scalingNamespace, "dg-bds1", "dg-bds2")
 
 		By(fmt.Sprintf("ensuring baseline of %d (min) target endpoints", scalingMinReplicas))
 		scaleTargets(scalingMinReplicas)

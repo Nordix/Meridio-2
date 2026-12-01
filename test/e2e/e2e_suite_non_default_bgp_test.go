@@ -103,14 +103,12 @@ var _ = Describe("Non-Default BGP Routes", Label(labelSuiteNonDefaultBGP, labelI
 	})
 
 	Context("Deployment", func() {
+		It("should have the Gateway Accepted", func() {
+			e2eutils.ExpectGatewayCondition(nonDefaultNamespace, nonDefaultGateway, "Accepted")
+		})
+
 		It("should have the Gateway Programmed", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", nonDefaultGateway, "-n", nonDefaultNamespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Programmed')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
+			e2eutils.ExpectGatewayCondition(nonDefaultNamespace, nonDefaultGateway, "Programmed")
 		})
 
 		It("should have the BGP session Established on the router", func() {

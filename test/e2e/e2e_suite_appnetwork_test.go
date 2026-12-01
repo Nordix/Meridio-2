@@ -125,80 +125,36 @@ func defineAppNetworkSuite(suite suiteTestCase) {
 		Context("Deployment", func() {
 			for _, gw := range suite.gateways {
 				It(fmt.Sprintf("[%s] should be Accepted", gw.name), func() {
-					Eventually(func(g Gomega) {
-						cmd := exec.Command("kubectl", "get", "gateway", gw.name, "-n", suite.namespace,
-							"-o", "jsonpath={.status.conditions[?(@.type=='Accepted')].status}")
-						out, err := utils.Run(cmd)
-						g.Expect(err).NotTo(HaveOccurred())
-						g.Expect(out).To(Equal("True"))
-					}).Should(Succeed())
+					e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Accepted")
 				})
 
 				It(fmt.Sprintf("[%s] should be Programmed", gw.name), func() {
-					Eventually(func(g Gomega) {
-						cmd := exec.Command("kubectl", "get", "gateway", gw.name, "-n", suite.namespace,
-							"-o", "jsonpath={.status.conditions[?(@.type=='Programmed')].status}")
-						out, err := utils.Run(cmd)
-						g.Expect(err).NotTo(HaveOccurred())
-						g.Expect(out).To(Equal("True"))
-					}).Should(Succeed())
+					e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Programmed")
 				})
 
 				It(fmt.Sprintf("[%s] should deploy an LB Pod", gw.name), func() {
-					Eventually(func(g Gomega) {
-						cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
-							"-l", fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", gw.name),
-							"-o", "jsonpath={.items[*].status.phase}")
-						out, err := utils.Run(cmd)
-						g.Expect(err).NotTo(HaveOccurred())
-						g.Expect(out).To(ContainSubstring("Running"))
-					}).Should(Succeed())
+					e2eutils.ExpectLBPodsRunning(suite.namespace, gw.name)
 				})
 
 				It(fmt.Sprintf("[%s] should have all LB Pod containers ready", gw.name), func() {
-					Eventually(func(g Gomega) {
-						cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
-							"-l", fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", gw.name),
-							"-o", "jsonpath={.items[*].status.containerStatuses[*].ready}")
-						out, err := utils.Run(cmd)
-						g.Expect(err).NotTo(HaveOccurred())
-						g.Expect(out).NotTo(ContainSubstring("false"), "all containers should be ready")
-					}).Should(Succeed())
+					e2eutils.ExpectLBPodContainersReady(suite.namespace, gw.name)
 				})
 			}
 
 			It("should populate Gateway status.addresses with the VIPs", func() {
 				for _, gw := range suite.gateways {
-					Eventually(func(g Gomega) {
-						cmd := exec.Command("kubectl", "get", "gateway", gw.name, "-n", suite.namespace,
-							"-o", "jsonpath={.status.addresses[*].value}")
-						out, err := utils.Run(cmd)
-						g.Expect(err).NotTo(HaveOccurred())
-						g.Expect(out).To(ContainSubstring(gw.vip), "Gateway %s should have VIP %s in status", gw.name, gw.vip)
-					}).Should(Succeed())
+					e2eutils.ExpectGatewayAddresses(suite.namespace, gw.name, gw.vip)
 				}
 			})
 
 			It("should have DistributionGroups Available", func() {
 				for _, gw := range suite.gateways {
-					Eventually(func(g Gomega) {
-						cmd := exec.Command("kubectl", "get", "distg", gw.dgName, "-n", suite.namespace,
-							"-o", "jsonpath={.status.conditions[?(@.type=='Available')].status}")
-						out, err := utils.Run(cmd)
-						g.Expect(err).NotTo(HaveOccurred())
-						g.Expect(out).To(Equal("True"), "%s should be Available", gw.dgName)
-					}).Should(Succeed())
+					e2eutils.ExpectDistributionGroupsAvailable(suite.namespace, gw.dgName)
 				}
 			})
 
 			It(fmt.Sprintf("should create %s, one per target Pod", countOf(suite.targetReplicas, "ENC")), func() {
-				Eventually(func(g Gomega) {
-					cmd := exec.Command("kubectl", "get", "enc", "-n", suite.namespace,
-						"-o", "jsonpath={range .items[*]}{.metadata.name}{\"\\n\"}{end}")
-					out, err := utils.Run(cmd)
-					g.Expect(err).NotTo(HaveOccurred())
-					g.Expect(utils.GetNonEmptyLines(out)).To(HaveLen(suite.targetReplicas))
-				}).Should(Succeed())
+				e2eutils.ExpectENCCount(suite.namespace, suite.targetReplicas)
 			})
 
 			It("should create LoadBalancerEndpointSlices with Maglev IDs for each DistributionGroup", func() {
@@ -239,28 +195,11 @@ func defineAppNetworkSuite(suite suiteTestCase) {
 			})
 
 			It(fmt.Sprintf("should have %s running with a sidecar", countOf(suite.targetReplicas, "target Pod")), func() {
-				Eventually(func(g Gomega) {
-					cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
-						"-l", fmt.Sprintf("app=%s", suite.targetApp), "--field-selector=status.phase=Running",
-						"-o", "jsonpath={range .items[*]}{.metadata.name}{\"\\n\"}{end}")
-					out, err := utils.Run(cmd)
-					g.Expect(err).NotTo(HaveOccurred())
-					g.Expect(utils.GetNonEmptyLines(out)).To(HaveLen(suite.targetReplicas))
-				}).Should(Succeed())
+				e2eutils.ExpectRunningPods(suite.namespace, "app="+suite.targetApp, suite.targetReplicas)
 			})
 
 			It("should have all ENCs Ready", func() {
-				Eventually(func(g Gomega) {
-					cmd := exec.Command("kubectl", "get", "enc", "-n", suite.namespace,
-						"-o", "jsonpath={range .items[*]}{.status.conditions[?(@.type=='Ready')].status}{\"\\n\"}{end}")
-					out, err := utils.Run(cmd)
-					g.Expect(err).NotTo(HaveOccurred())
-					lines := utils.GetNonEmptyLines(out)
-					g.Expect(lines).To(HaveLen(suite.targetReplicas), "expected %d ENCs", suite.targetReplicas)
-					for _, status := range lines {
-						g.Expect(status).To(Equal("True"), "all ENCs should be Ready")
-					}
-				}).Should(Succeed())
+				e2eutils.ExpectENCsReady(suite.namespace, suite.targetReplicas)
 			})
 		})
 
@@ -274,26 +213,19 @@ func defineAppNetworkSuite(suite suiteTestCase) {
 
 			for _, gw := range suite.gateways {
 				It(fmt.Sprintf("[%s] should answer ICMP ping on the VIP", gw.name), func() {
-					Eventually(func() error { return e2eutils.Ping(gw.vip) }).
-						WithTimeout(30 * time.Second).Should(Succeed())
+					e2eutils.ExpectVIPReachable(gw.vip)
 				})
 			}
 
 			for _, gw := range suite.gateways {
 				It(fmt.Sprintf("[%s] should distribute TCP traffic across targets", gw.name), func() {
-					lastingConn, lostConn, err := e2eutils.SendTraffic(gw.vip, 5000, "tcp", 100)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(lostConn).To(BeZero(), "no connections should be lost")
-					Expect(lastingConn).To(HaveLen(gw.targets), "%s: expected %d targets, got: %v", gw.name, gw.targets, lastingConn)
+					e2eutils.ExpectTrafficDistributed(gw.vip, 5000, "tcp", 100, gw.targets)
 				})
 			}
 
 			for _, gw := range suite.gateways {
 				It(fmt.Sprintf("[%s] should distribute UDP traffic across targets", gw.name), func() {
-					lastingConn, lostConn, err := e2eutils.SendTraffic(gw.vip, 5001, "udp", 100)
-					Expect(err).NotTo(HaveOccurred())
-					Expect(lostConn).To(BeZero(), "no connections should be lost")
-					Expect(lastingConn).To(HaveLen(gw.targets), "%s: expected %d targets, got: %v", gw.name, gw.targets, lastingConn)
+					e2eutils.ExpectTrafficDistributed(gw.vip, 5001, "udp", 100, gw.targets)
 				})
 			}
 		})
@@ -391,22 +323,10 @@ func defineAppNetworkRecovery(suite suiteTestCase) {
 			Expect(err).NotTo(HaveOccurred())
 
 			By(fmt.Sprintf("waiting for %s to be Accepted", gw2.name))
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", gw2.name, "-n", suite.namespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Accepted')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
+			e2eutils.ExpectGatewayCondition(suite.namespace, gw2.name, "Accepted")
 
 			By(fmt.Sprintf("waiting for %s to be Programmed", gw2.name))
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", gw2.name, "-n", suite.namespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Programmed')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
+			e2eutils.ExpectGatewayCondition(suite.namespace, gw2.name, "Programmed")
 
 			By(fmt.Sprintf("waiting for %s ENC to include %s", targetPod, gw2.name))
 			Eventually(func(g Gomega) {

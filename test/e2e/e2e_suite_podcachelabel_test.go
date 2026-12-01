@@ -21,7 +21,6 @@ package e2e
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -29,7 +28,6 @@ import (
 
 	meridio2v1alpha1 "github.com/nordix/meridio-2/api/v1alpha1"
 	e2eutils "github.com/nordix/meridio-2/test/e2e/utils"
-	"github.com/nordix/meridio-2/test/utils"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -73,23 +71,11 @@ var _ = Describe("Pod Cache Label", Label(labelSuitePodCacheLabel, labelIPv4), O
 
 	Context("Deployment", func() {
 		It("should have the Gateway Accepted", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", gatewayName, "-n", namespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Accepted')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
+			e2eutils.ExpectGatewayCondition(namespace, gatewayName, "Accepted")
 		})
 
 		It("should have the Gateway Programmed", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", gatewayName, "-n", namespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Programmed')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
+			e2eutils.ExpectGatewayCondition(namespace, gatewayName, "Programmed")
 		})
 
 		It("should have the cache label on the LB Deployment Pods", func() {
@@ -180,8 +166,7 @@ var _ = Describe("Pod Cache Label", Label(labelSuitePodCacheLabel, labelIPv4), O
 
 	Context("Traffic", func() {
 		It("should answer ICMP ping on the VIP", func() {
-			Eventually(func() error { return e2eutils.Ping(vip) }).
-				Should(Succeed(), "VIP should be reachable from VPN gateway")
+			e2eutils.ExpectVIPReachable(vip)
 		})
 
 		It("should distribute TCP traffic only to the labeled target", func() {
