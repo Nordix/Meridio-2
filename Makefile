@@ -125,12 +125,21 @@ lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes.
 	"$(GOLANGCI_LINT)" run --fix
 
 .PHONY: fmt
-fmt: ## Run go fmt against code.
-	go fmt ./...
+# gofmt is used directly rather than `go fmt ./...`: the latter selects files
+# via the package list, which omits test/e2e entirely because every file there
+# is behind //go:build e2e. An unformatted e2e file therefore left `go fmt` with
+# nothing to change, so the CI go-fmt gate (make fmt + git diff --exit-code)
+# passed and the deviation reached master.
+fmt: ## Run gofmt against code, including build-tagged files.
+	gofmt -l -w .
 
 .PHONY: vet
-vet: ## Run go vet against code.
+# -tags=e2e so the e2e suites are vetted too; without it `go vet ./...` does not
+# see that package at all, and a vet-class bug there surfaced only once the e2e
+# job built the suite -- three stages after this gate.
+vet: ## Run go vet against code, including the e2e suites.
 	go vet ./...
+	go vet -tags=e2e ./...
 
 .PHONY: test
 test: generate setup-envtest ## Run the unit tests (with the race detector).
