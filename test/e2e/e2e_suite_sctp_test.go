@@ -47,9 +47,24 @@ var sctpTestCases = []sctpSuiteTestCase{
 
 // Each table entry becomes its own top-level tree, so the report reads
 // "<Suite> > <Phase> > <spec>" with no wrapper level.
+// diagnostics mirrors suiteTestCase.diagnostics for the SCTP table type.
+func (s sctpSuiteTestCase) diagnostics() e2eutils.DataPlaneDiagnostics {
+	gateways := make(map[string][]string, len(s.gateways))
+	for _, gw := range s.gateways {
+		gateways[gw.name] = []string{gw.dgName}
+	}
+	return e2eutils.DataPlaneDiagnostics{
+		Namespace:   s.namespace,
+		Gateways:    gateways,
+		TargetLabel: "app=" + s.targetApp,
+	}
+}
+
 func init() {
 	for _, suite := range sctpTestCases {
 		Describe(suite.name, Label(suite.suiteLabel, labelIPv4), Ordered, func() {
+			e2eutils.DumpDiagnosticsOnFailure(suite.diagnostics())
+
 			Context("Deployment", func() {
 				for _, gw := range suite.gateways {
 					It(fmt.Sprintf("[%s] should be Accepted", gw.name), func() {

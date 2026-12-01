@@ -46,6 +46,8 @@ var lowMTUTestCase = suiteTestCase{
 var _ = Describe(lowMTUTestCase.name, Label(lowMTUTestCase.suiteLabel, labelIPv4), Serial, Ordered, func() {
 	suite := lowMTUTestCase
 
+	e2eutils.DumpDiagnosticsOnFailure(suite.diagnostics())
+
 	Context("Deployment", func() {
 		for _, gw := range suite.gateways {
 			It(fmt.Sprintf("[%s] should be Accepted", gw.name), func() {

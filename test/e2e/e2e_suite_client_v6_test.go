@@ -68,6 +68,15 @@ var _ = Describe("Client IPv6", Label(labelSuiteClientV6, labelIPv6), Ordered, f
 		queuedBaseline uint64
 	)
 
+	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+		Namespace: namespace,
+		// One gateway backed by four DistributionGroups; see suites/client-v6/dg.yaml.
+		Gateways: map[string][]string{
+			gatewayName: {"dg-c6-all", "dg-c6-i0", "dg-c6-i1", "dg-c6-i2"},
+		},
+		TargetLabel: targetLabel,
+	})
+
 	BeforeAll(func() {
 		e2eutils.VerifyHealthy(e2eutils.ServiceHealth{
 			Namespace: namespace,

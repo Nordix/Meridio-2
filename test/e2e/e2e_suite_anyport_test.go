@@ -67,6 +67,12 @@ var _ = Describe("Any Port Conversion", Label(labelSuiteAnyPort, labelIPv4), Ser
 		return err
 	}
 
+	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+		Namespace:   namespace,
+		Gateways:    map[string][]string{"gw-m1": {dgName}},
+		TargetLabel: "app=target-m",
+	})
+
 	BeforeAll(func() {
 		By("verifying the VIP is reachable before the test")
 		Eventually(func() error { return e2eutils.Ping(vip) }).

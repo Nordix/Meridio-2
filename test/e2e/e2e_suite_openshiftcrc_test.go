@@ -51,6 +51,7 @@ var openshiftCRCTestCase = suiteTestCase{
 }
 
 var _ = Describe("OpenShift CRC", Label(labelSuiteOpenShiftCRC), Ordered, func() {
+	e2eutils.DumpDiagnosticsOnFailure(openshiftCRCTestCase.diagnostics())
 
 	suite := openshiftCRCTestCase
 

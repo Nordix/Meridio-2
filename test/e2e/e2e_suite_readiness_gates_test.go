@@ -46,6 +46,12 @@ const (
 )
 
 var _ = Describe("Readiness Gates", Label(labelSuiteReadinessGates, labelDualStack), Serial, Ordered, func() {
+	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+		Namespace:   rgNamespace,
+		Gateways:    map[string][]string{"gw-ds": {"dg-ds"}},
+		TargetLabel: "app=target-ds",
+	})
+
 	var lbPods []string
 
 	BeforeAll(func() {

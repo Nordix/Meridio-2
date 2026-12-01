@@ -50,6 +50,12 @@ var _ = Describe("Resiliency", Label(labelSuiteResiliency, labelIPv4), Serial, O
 		sllbPod   string
 	)
 
+	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+		Namespace:   resiliencyNamespace,
+		Gateways:    map[string][]string{gatewayName: {"dg-m1"}},
+		TargetLabel: "app=target-m",
+	})
+
 	BeforeAll(func() {
 		config, err := clientcmd.BuildConfigFromFlags("", clientcmd.RecommendedHomeFile)
 		Expect(err).NotTo(HaveOccurred())

@@ -172,6 +172,12 @@ var _ = Describe("Traffic Exclusion", Label(labelSuiteTrafficExclusion, labelIPv
 		g.Expect(err).NotTo(HaveOccurred())
 	}
 
+	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+		Namespace:   namespace,
+		Gateways:    map[string][]string{"gw-m1": {dgName}},
+		TargetLabel: "app=" + targetApp,
+	})
+
 	BeforeAll(func() {
 		By("discovering the running target Pods")
 		Eventually(func(g Gomega) {
