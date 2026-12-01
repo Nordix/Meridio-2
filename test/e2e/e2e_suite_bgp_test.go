@@ -63,6 +63,12 @@ const (
 )
 
 var _ = Describe("BGP", Label(labelSuiteBGP, labelIPv4), Serial, Ordered, func() {
+	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+		Namespace:   bgpNamespace,
+		Gateways:    map[string][]string{"gw-m1": {"dg-m1"}},
+		TargetLabel: bgpTargetLabel,
+	})
+
 	const (
 		namespace      = bgpNamespace
 		targetApp      = "target-m"

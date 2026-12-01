@@ -177,6 +177,11 @@ func injectAndMeasure(podName string) time.Duration {
 }
 
 var _ = Describe("BFD Detection", Label(labelSuiteBFDDetection, labelIPv4), Serial, Ordered, func() {
+	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+		Namespace:   bfdNamespace,
+		Gateways:    map[string][]string{bfdGateway: {bfdDG}},
+		TargetLabel: "app=" + bfdTargetApp,
+	})
 
 	var (
 		pod         string

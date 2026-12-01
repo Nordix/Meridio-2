@@ -25,6 +25,7 @@ var dualStackTestCase = suiteTestCase{
 }
 
 var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack), Ordered, func() {
+	e2eutils.DumpDiagnosticsOnFailure(dualStackTestCase.diagnostics())
 
 	suite := dualStackTestCase
 

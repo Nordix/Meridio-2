@@ -69,6 +69,8 @@ func parseSinceFromShowProtocols(showProtocols, gwName string) string {
 func init() {
 	for _, suite := range tcpaoTestCases {
 		Describe(suite.name, Label(suite.suiteLabel, labelIPv4), Ordered, func() {
+			e2eutils.DumpDiagnosticsOnFailure(suite.diagnostics())
+
 			Context("Deployment", func() {
 				for _, gw := range suite.gateways {
 					It(fmt.Sprintf("[%s] should be Accepted", gw.name), func() {

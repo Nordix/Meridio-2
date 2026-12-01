@@ -53,6 +53,12 @@ var _ = Describe("Pod Cache Label", Label(labelSuitePodCacheLabel, labelIPv4), O
 		labeledPodName string
 	)
 
+	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+		Namespace:   namespace,
+		Gateways:    map[string][]string{gatewayName: {"dg-pcl"}},
+		TargetLabel: "app=target-pcl",
+	})
+
 	BeforeEach(func() {
 		config, err := clientcmd.BuildConfigFromFlags("", clientcmd.RecommendedHomeFile)
 		Expect(err).NotTo(HaveOccurred())

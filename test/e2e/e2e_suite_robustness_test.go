@@ -83,6 +83,12 @@ func verifyRobustHealthy(timeout, polling time.Duration) {
 }
 
 var _ = Describe("Robustness", Label(labelSuiteRobustness, labelDualStack), Serial, Ordered, func() {
+	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+		Namespace:   robNamespace,
+		Gateways:    map[string][]string{robGatewayName: {"dg-ds"}},
+		TargetLabel: robTargetLabel,
+	})
+
 	BeforeEach(func() {
 		By("confirming baseline healthy state and traffic continuity before fault injection")
 		verifyRobustHealthy(30*time.Second, 2*time.Second)

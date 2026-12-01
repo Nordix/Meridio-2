@@ -106,6 +106,21 @@ var appNetworkSuites = []suiteTestCase{
 	},
 }
 
+// diagnostics describes this suite's data plane for the failure dump: each
+// gateway mapped to the DistributionGroup backing it, plus the target selector.
+// Derived from the table so a new suite gets the dump for free.
+func (s suiteTestCase) diagnostics() e2eutils.DataPlaneDiagnostics {
+	gateways := make(map[string][]string, len(s.gateways))
+	for _, gw := range s.gateways {
+		gateways[gw.name] = []string{gw.dgName}
+	}
+	return e2eutils.DataPlaneDiagnostics{
+		Namespace:   s.namespace,
+		Gateways:    gateways,
+		TargetLabel: "app=" + s.targetApp,
+	}
+}
+
 // sidecarIPRules returns `ip rule show` output from a target Pod's network
 // sidecar, for the address family the suite exercises.
 func sidecarIPRules(suite suiteTestCase, pod string) (string, error) {
@@ -122,6 +137,8 @@ func sidecarIPRules(suite suiteTestCase, pod string) (string, error) {
 // address family, so they share this one definition rather than two near-copies.
 func defineAppNetworkSuite(suite suiteTestCase) {
 	Describe(suite.name, Label(suite.suiteLabel, suite.familyLabel), Ordered, func() {
+		e2eutils.DumpDiagnosticsOnFailure(suite.diagnostics())
+
 		Context("Deployment", func() {
 			for _, gw := range suite.gateways {
 				It(fmt.Sprintf("[%s] should be Accepted", gw.name), func() {

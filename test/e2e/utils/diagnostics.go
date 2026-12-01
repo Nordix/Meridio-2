@@ -23,6 +23,8 @@ import (
 	"os/exec"
 	"strings"
 
+	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck // Ginkgo DSL is idiomatic in test helpers
+
 	"github.com/nordix/meridio-2/test/utils"
 )
 
@@ -48,6 +50,24 @@ type DataPlaneDiagnostics struct {
 	Gateways map[string][]string
 	// TargetLabel selects the target endpoint pods, e.g. "app=target-bds".
 	TargetLabel string
+}
+
+// DumpDiagnosticsOnFailure registers an AfterEach that prints the data-plane
+// diagnostics when a spec in the enclosing container fails.
+//
+// Call it once per suite, next to the suite's other setup. Every suite used to
+// need the same nine-line AfterEach with its own CurrentSpecReport().Failed()
+// guard, so only two of them had it at all -- which meant an intermittent
+// traffic failure in any other suite left nothing behind to diagnose it with.
+//
+// The dump is read-only and runs only after a failure, so passing runs are
+// unaffected.
+func DumpDiagnosticsOnFailure(d DataPlaneDiagnostics) {
+	AfterEach(func() {
+		if CurrentSpecReport().Failed() {
+			GinkgoWriter.Print(d.Collect())
+		}
+	})
 }
 
 // Collect gathers the diagnostics and returns them as a formatted, log-friendly

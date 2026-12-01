@@ -89,6 +89,11 @@ func nonDefaultLBPod() (string, error) {
 }
 
 var _ = Describe("Non-Default BGP Routes", Label(labelSuiteNonDefaultBGP, labelIPv4), Ordered, func() {
+	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+		Namespace:   nonDefaultNamespace,
+		Gateways:    map[string][]string{nonDefaultGateway: {"dg-m1"}},
+		TargetLabel: "app=target-m",
+	})
 
 	var pod string
 
