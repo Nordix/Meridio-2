@@ -172,16 +172,10 @@ By(fmt.Sprintf("cordoning node %s", node))
 Not a header (`By("current pod->node placement:")`), not an assertion
 (`By("BGP is still up")`), not past tense.
 
-### Raw output and measurements
+### Raw output
 
-- Free-form dumps (logs, command output) go to `GinkgoWriter`.
-- Measured values go to `AddReportEntry`, so they are structured entries in the
-  JUnit XML rather than free text:
-
-```go
-AddReportEntry("bfd-detection-time", bfdDetect.Round(time.Millisecond))
-```
-
+- Free-form dumps (logs, command output, measured values) go to
+  `GinkgoWriter`.
 - `utils.Run` logs the command it executes only when `E2E_TRACE=1` is set.
   Under 2-second `Eventually` polling, logging every `kubectl` invocation
   buried the actual failure in dozens of identical lines.
@@ -199,15 +193,30 @@ make test-bfd-detection E2E_TRACE=1     # per-command trace when debugging
 
 ### Failure diagnostics
 
-Every suite dumps data-plane diagnostics on failure, not just a few:
+Every suite dumps data-plane diagnostics on failure. Register it once per
+suite, next to the suite's other setup:
 
 ```go
-AfterEach(func() {
-    if CurrentSpecReport().Failed() {
-        GinkgoWriter.Print(e2eutils.DataPlaneDiagnostics{...}.Collect())
-    }
+e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+    Namespace:   bfdNamespace,
+    Gateways:    map[string][]string{bfdGateway: {bfdDG}},
+    TargetLabel: "app=" + bfdTargetApp,
 })
 ```
+
+Suites driven by a table get it from the table instead, so a new entry is
+covered without restating any names:
+
+```go
+e2eutils.DumpDiagnosticsOnFailure(suite.diagnostics())
+```
+
+The dump is read-only and runs only after a spec fails, so passing runs are
+unaffected. It reports ENC readiness, target Pod placement, and the nfqlb
+Maglev table per DistributionGroup — enough to separate "the control plane
+thinks this endpoint is Ready" from "the data plane actually programmed it".
+It does not currently cover BGP session state, neighbour tables, or secondary
+interface addresses.
 
 ## 4. Timeouts
 
