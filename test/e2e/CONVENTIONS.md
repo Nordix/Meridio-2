@@ -182,9 +182,20 @@ Not a header (`By("current pod->node placement:")`), not an assertion
 AddReportEntry("bfd-detection-time", bfdDetect.Round(time.Millisecond))
 ```
 
-- `utils.Run` logs the command only when `E2E_TRACE=1` is set. Under 2-second
-  `Eventually` polling, logging every `kubectl` invocation buried the actual
-  failure in hundreds of identical lines.
+- `utils.Run` logs the command it executes only when `E2E_TRACE=1` is set.
+  Under 2-second `Eventually` polling, logging every `kubectl` invocation
+  buried the actual failure in dozens of identical lines.
+
+```bash
+make test-bfd-detection E2E_TRACE=1     # per-command trace when debugging
+```
+
+- When a command fails, `utils.Run` returns a single-line error — command, exit
+  status, and the one salient line of output — and writes the full output to
+  `GinkgoWriter` separately. The previous `%w`-wrapped `*exec.ExitError`
+  rendered through Gomega as the same message several times over, escaped,
+  followed by a `ProcessState` and `rusage` dump, in the JUnit `failure`
+  element where it is most read.
 
 ### Failure diagnostics
 

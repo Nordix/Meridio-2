@@ -40,7 +40,112 @@ func warnError(err error) {
 	_, _ = fmt.Fprintf(GinkgoWriter, "warning: %v\n", err)
 }
 
-// Run executes the provided command within this context
+// TraceEnvVar, when set to a non-empty value, makes Run log every command it
+// executes to the Ginkgo writer.
+//
+// It is off by default because almost every assertion in the e2e suites polls
+// through Run inside an Eventually. At the suite's 2 second polling interval a
+// single slow convergence emits dozens of identical "running: kubectl get ..."
+// lines, which is what used to bury the actual failure in the report.
+const TraceEnvVar = "E2E_TRACE"
+
+// outputSummaryLimit caps the command output embedded in a returned error.
+const outputSummaryLimit = 300
+
+// noisyOutputPatterns are lines kubectl emits that never explain a failure.
+// They are skipped when picking the salient line for an error message; a
+// failed `kubectl get` against an unreachable API server repeats the memcache
+// warning five times before printing the one line that matters.
+var noisyOutputPatterns = []string{
+	"memcache.go",
+	"Unhandled Error",
+}
+
+// salientOutputPrefixes are the line openings that carry the actual cause,
+// preferred over merely being the last line of output.
+var salientOutputPrefixes = []string{
+	"Error from server",
+	"error:",
+	"Error:",
+	"The connection to the server",
+	"command terminated with exit code",
+	"fatal",
+}
+
+// SummarizeOutput reduces command output to the single most informative line,
+// for embedding in an error message. The full output is logged separately.
+func SummarizeOutput(output string) string {
+	var lines []string
+	for l := range strings.SplitSeq(output, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		noisy := false
+		for _, p := range noisyOutputPatterns {
+			if strings.Contains(l, p) {
+				noisy = true
+				break
+			}
+		}
+		if !noisy {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		return "(no output)"
+	}
+
+	pick := lines[len(lines)-1]
+	for _, l := range lines {
+		for _, p := range salientOutputPrefixes {
+			if strings.HasPrefix(l, p) {
+				pick = l
+				break
+			}
+		}
+		if pick == l {
+			break
+		}
+	}
+	if len(pick) > outputSummaryLimit {
+		pick = pick[:outputSummaryLimit] + "..."
+	}
+	return pick
+}
+
+// commandError is the error Run returns when a command fails.
+//
+// It implements Gomega's GomegaStringer so that Expect(err).NotTo(HaveOccurred())
+// prints just the message. Gomega's default error formatting adds a type
+// banner and a struct dump of the fields, which repeated the whole message a
+// second time.
+type commandError struct {
+	command string
+	status  string
+	summary string
+}
+
+func (e *commandError) Error() string {
+	return fmt.Sprintf("%s: %s: %s", e.command, e.status, e.summary)
+}
+
+// GomegaString returns an empty representation on purpose.
+//
+// Gomega's format.Object already prints err.Error() for any error, and then
+// appends a representation of the value. Returning "" there means the message
+// is rendered exactly once: the default struct representation would repeat the
+// command and output a second time, and so would returning Error() here.
+func (e *commandError) GomegaString() string { return "" }
+
+// Run executes the provided command within this context.
+//
+// On failure it returns a compact, single-line error: the command, the exit
+// status and the salient line of output. The full output goes to the Ginkgo
+// writer instead. Returning the output wrapped with %w used to render the
+// whole *exec.ExitError through Gomega -- the same message repeated several
+// times, escaped, followed by a ProcessState and rusage dump -- for every
+// failed kubectl call.
 func Run(cmd *exec.Cmd) (string, error) {
 	dir, _ := GetProjectDir()
 	cmd.Dir = dir
@@ -51,10 +156,17 @@ func Run(cmd *exec.Cmd) (string, error) {
 
 	cmd.Env = append(os.Environ(), "GO111MODULE=on")
 	command := strings.Join(cmd.Args, " ")
-	_, _ = fmt.Fprintf(GinkgoWriter, "running: %q\n", command)
+	if os.Getenv(TraceEnvVar) != "" {
+		_, _ = fmt.Fprintf(GinkgoWriter, "running: %q\n", command)
+	}
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		return string(output), fmt.Errorf("%q failed with error %q: %w", command, string(output), err)
+		_, _ = fmt.Fprintf(GinkgoWriter, "command failed: %s\n%s\n", command, string(output))
+		return string(output), &commandError{
+			command: command,
+			status:  err.Error(),
+			summary: SummarizeOutput(string(output)),
+		}
 	}
 
 	return string(output), nil
