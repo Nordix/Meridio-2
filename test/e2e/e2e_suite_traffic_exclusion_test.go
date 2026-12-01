@@ -231,6 +231,7 @@ var _ = Describe("Traffic Exclusion", Label(labelSuiteTrafficExclusion, labelIPv
 
 	Context("Traffic", func() {
 		It("should serve traffic from every target while they are Ready", func() {
+			By("sending traffic and collecting which targets served it")
 			// Poll: Ready conditions (Pod/Deployment/DG) do not guarantee the LB has
 			// finished programming its NFQLB targets and nftables VIP rules. Retry
 			// until real TCP traffic lands with zero loss across all targets, so this

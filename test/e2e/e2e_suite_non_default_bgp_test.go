@@ -117,6 +117,7 @@ var _ = Describe("Non-Default BGP Routes", Label(labelSuiteNonDefaultBGP, labelI
 		})
 
 		It("should have the BGP session Established on the router", func() {
+			By("reading the BGP session state from BIRD on the LB Pod")
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "exec", "-n", nonDefaultNamespace, pod,
 					"-c", nonDefaultRouterContainer, "--",
@@ -131,6 +132,7 @@ var _ = Describe("Non-Default BGP Routes", Label(labelSuiteNonDefaultBGP, labelI
 
 	Context("Non-default route", func() {
 		It("should accept the non-default prefix into BIRD as a BGP-learned route", func() {
+			By("reading the non-default prefix from the BIRD route table")
 			Eventually(func(g Gomega) {
 				out, err := e2eutils.RouterBirdcShowRoute(nonDefaultNamespace, pod, nonDefaultPrefix)
 				g.Expect(err).NotTo(HaveOccurred())
@@ -145,6 +147,7 @@ var _ = Describe("Non-Default BGP Routes", Label(labelSuiteNonDefaultBGP, labelI
 		})
 
 		It("should install the non-default prefix into the kernel breakout table", func() {
+			By("reading the non-default prefix from the kernel breakout table")
 			Eventually(func(g Gomega) {
 				out, err := e2eutils.RouterKernelTableRoute(nonDefaultNamespace, pod, nonDefaultKernelTable, nonDefaultPrefix)
 				g.Expect(err).NotTo(HaveOccurred())
@@ -160,6 +163,7 @@ var _ = Describe("Non-Default BGP Routes", Label(labelSuiteNonDefaultBGP, labelI
 
 	Context("Default route", func() {
 		It("should still accept the default route from the same peer", func() {
+			By("reading the default route from the BIRD route table")
 			Eventually(func(g Gomega) {
 				out, err := e2eutils.RouterBirdcShowRoute(nonDefaultNamespace, pod, defaultPrefix)
 				g.Expect(err).NotTo(HaveOccurred())
@@ -171,6 +175,7 @@ var _ = Describe("Non-Default BGP Routes", Label(labelSuiteNonDefaultBGP, labelI
 		})
 
 		It("should install the default route into the kernel breakout table", func() {
+			By("reading the default route from the kernel breakout table")
 			Eventually(func(g Gomega) {
 				out, err := e2eutils.RouterKernelTableRoute(nonDefaultNamespace, pod, nonDefaultKernelTable, defaultPrefix)
 				g.Expect(err).NotTo(HaveOccurred())

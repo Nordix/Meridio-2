@@ -175,6 +175,7 @@ func defineAppNetworkSuite(suite suiteTestCase) {
 			})
 
 			It("should create LoadBalancerEndpointSlices with Maglev IDs for each DistributionGroup", func() {
+				By("reading the LoadBalancerEndpointSlices for each DistributionGroup")
 				for _, gw := range suite.gateways {
 					Eventually(func(g Gomega) {
 						// Get LoadBalancerEndpointSlices for this DistributionGroup

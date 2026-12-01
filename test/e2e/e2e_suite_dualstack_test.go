@@ -63,6 +63,7 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 		})
 
 		It("should create dual-stack LoadBalancerEndpointSlices with shared Maglev IDs", func() {
+			By("reading the LoadBalancerEndpointSlices for the DistributionGroup")
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "get", "lbeslice", "-n", suite.namespace,
 					"-l", "meridio-2.nordix.org/distribution-group=dg-ds",
@@ -108,6 +109,7 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 		})
 
 		It("should have target Pods with dual-stack secondary IPs", func() {
+			By("reading the Multus network-status of each target Pod")
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
 					"-l", "app=target-ds", "-o", "json")
@@ -135,6 +137,7 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 		})
 
 		It("should have VIPs assigned on target Pods for both IP families", func() {
+			By("reading the addresses configured by the sidecar on each target Pod")
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
 					"-l", "app=target-ds", "--field-selector=status.phase=Running",
@@ -156,6 +159,7 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 		})
 
 		It("should have source-based routing rules for both VIPs", func() {
+			By("reading the source-based routing rules from a target Pod's sidecar")
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
 					"-l", "app=target-ds", "--field-selector=status.phase=Running",
@@ -164,14 +168,14 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 				g.Expect(err).NotTo(HaveOccurred())
 				targetPod = strings.TrimSpace(targetPod)
 
-				// Check IPv4 rule
+				By("checking the IPv4 rule")
 				cmd = exec.Command("kubectl", "exec", "-n", suite.namespace, targetPod,
 					"-c", "example-target", "--", "ip", "rule", "show")
 				out, err := utils.Run(cmd)
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(out).To(ContainSubstring("from 40.0.0.1 lookup"), "should have IPv4 source routing rule")
 
-				// Check IPv6 rule
+				By("checking the IPv6 rule")
 				cmd = exec.Command("kubectl", "exec", "-n", suite.namespace, targetPod,
 					"-c", "example-target", "--", "ip", "-6", "rule", "show")
 				out, err = utils.Run(cmd)
@@ -181,6 +185,7 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 		})
 
 		It("should have ECMP routes to LB Pods in both IP families", func() {
+			By("reading the breakout routing tables from a target Pod's sidecar")
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
 					"-l", "app=target-ds", "--field-selector=status.phase=Running",
@@ -189,7 +194,7 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 				g.Expect(err).NotTo(HaveOccurred())
 				targetPod = strings.TrimSpace(targetPod)
 
-				// Extract table ID from IPv4 rule
+				By("resolving the IPv4 breakout table ID")
 				cmd = exec.Command("kubectl", "exec", "-n", suite.namespace, targetPod,
 					"-c", "example-target", "--", "ip", "rule", "show")
 				ruleOut, err := utils.Run(cmd)
@@ -231,6 +236,7 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 		})
 
 		It("should have LB Pods with connectivity readiness gates", func() {
+			By("reading the readiness gates and conditions of each LB Pod")
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
 					"-l", "gateway.networking.k8s.io/gateway-name=gw-ds",
