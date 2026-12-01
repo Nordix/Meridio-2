@@ -206,12 +206,7 @@ var _ = Describe("Traffic Exclusion", Label(labelSuiteTrafficExclusion, labelIPv
 		}).WithTimeout(120 * time.Second).WithPolling(2 * time.Second).Should(Succeed())
 
 		By("waiting for the DistributionGroup to be Available")
-		Eventually(func(g Gomega) {
-			out, err := utils.Run(exec.Command("kubectl", "get", "distg", dgName, "-n", namespace,
-				"-o", "jsonpath={.status.conditions[?(@.type=='Available')].status}"))
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(out).To(Equal("True"), "%s should be Available", dgName)
-		}).WithTimeout(120 * time.Second).WithPolling(2 * time.Second).Should(Succeed())
+		e2eutils.ExpectDistributionGroupsAvailable(namespace, dgName)
 
 		// Always restore full readiness so later specs see a healthy suite,
 		// even if an assertion below fails mid-sequence.

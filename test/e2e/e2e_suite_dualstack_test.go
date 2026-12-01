@@ -3,9 +3,9 @@
 package e2e
 
 import (
+	"fmt"
 	"os/exec"
 	"strings"
-	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -30,55 +30,35 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 
 	Context("Deployment", func() {
 		It("should have the Gateway Accepted", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", "gw-ds", "-n", suite.namespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Accepted')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
+			e2eutils.ExpectGatewayCondition(suite.namespace, "gw-ds", "Accepted")
 		})
 
 		It("should have the Gateway Programmed", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", "gw-ds", "-n", suite.namespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Programmed')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
-		})
-
-		It("should populate Gateway status.addresses with both IPv4 and IPv6 VIPs", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", "gw-ds", "-n", suite.namespace,
-					"-o", "jsonpath={.status.addresses[*].value}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(ContainSubstring("40.0.0.1"), "should have IPv4 VIP")
-				g.Expect(out).To(ContainSubstring("fd00:cafe:4::1"), "should have IPv6 VIP")
-			}).Should(Succeed())
+			e2eutils.ExpectGatewayCondition(suite.namespace, "gw-ds", "Programmed")
 		})
 
 		It("should deploy LB Pods", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
-					"-l", "gateway.networking.k8s.io/gateway-name=gw-ds",
-					"-o", "jsonpath={.items[*].status.phase}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(ContainSubstring("Running"))
-			}).Should(Succeed())
+			e2eutils.ExpectLBPodsRunning(suite.namespace, "gw-ds")
+		})
+
+		It("should have all LB Pod containers ready", func() {
+			e2eutils.ExpectLBPodContainersReady(suite.namespace, "gw-ds")
+		})
+
+		It("should populate Gateway status.addresses with both IPv4 and IPv6 VIPs", func() {
+			e2eutils.ExpectGatewayAddresses(suite.namespace, "gw-ds", "40.0.0.1", "fd00:cafe:4::1")
 		})
 
 		It("should have the DistributionGroup Available", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "distg", "dg-ds", "-n", suite.namespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Available')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
+			e2eutils.ExpectDistributionGroupsAvailable(suite.namespace, "dg-ds")
+		})
+
+		It(fmt.Sprintf("should create %s, one per target Pod", countOf(suite.targetReplicas, "ENC")), func() {
+			e2eutils.ExpectENCCount(suite.namespace, suite.targetReplicas)
+		})
+
+		It("should have ENCs Ready", func() {
+			e2eutils.ExpectENCsReady(suite.namespace, suite.targetReplicas)
 		})
 
 		It("should create dual-stack LoadBalancerEndpointSlices with shared Maglev IDs", func() {
@@ -149,20 +129,6 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 					netStatus := pod.Metadata.Annotations["k8s.v1.cni.cncf.io/network-status"]
 					g.Expect(netStatus).To(ContainSubstring("169.111.40."), "should have IPv4 on net1")
 					g.Expect(netStatus).To(ContainSubstring("fd00:cafe:140::"), "should have IPv6 on net1")
-				}
-			}).Should(Succeed())
-		})
-
-		It("should have ENCs Ready", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "enc", "-n", suite.namespace,
-					"-o", "jsonpath={range .items[*]}{.status.conditions[?(@.type=='Ready')].status}{\"\\n\"}{end}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				lines := utils.GetNonEmptyLines(out)
-				g.Expect(lines).To(HaveLen(suite.targetReplicas))
-				for _, status := range lines {
-					g.Expect(status).To(Equal("True"))
 				}
 			}).Should(Succeed())
 		})
@@ -322,41 +288,27 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 		})
 
 		It("[IPv4] should answer ICMP ping on the VIP", func() {
-			Eventually(func() error { return e2eutils.Ping("40.0.0.1") }).
-				WithTimeout(30 * time.Second).Should(Succeed())
+			e2eutils.ExpectVIPReachable("40.0.0.1")
 		})
 
 		It("[IPv6] should answer ICMP ping on the VIP", func() {
-			Eventually(func() error { return e2eutils.Ping("fd00:cafe:4::1") }).
-				WithTimeout(30 * time.Second).Should(Succeed())
+			e2eutils.ExpectVIPReachable("fd00:cafe:4::1")
 		})
 
 		It("[IPv4] should distribute TCP traffic across targets", func() {
-			lastingConn, lostConn, err := e2eutils.SendTraffic("40.0.0.1", 5000, "tcp", 100)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(lastingConn).To(HaveLen(2), "expected 2 targets, got: %v", lastingConn)
+			e2eutils.ExpectTrafficDistributed("40.0.0.1", 5000, "tcp", 100, suite.targetReplicas)
 		})
 
 		It("[IPv4] should distribute UDP traffic across targets", func() {
-			lastingConn, lostConn, err := e2eutils.SendTraffic("40.0.0.1", 5001, "udp", 100)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(lastingConn).To(HaveLen(2), "expected 2 targets, got: %v", lastingConn)
+			e2eutils.ExpectTrafficDistributed("40.0.0.1", 5001, "udp", 100, suite.targetReplicas)
 		})
 
 		It("[IPv6] should distribute TCP traffic across targets", func() {
-			lastingConn, lostConn, err := e2eutils.SendTraffic("fd00:cafe:4::1", 5000, "tcp", 100)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(lastingConn).To(HaveLen(2), "expected 2 targets, got: %v", lastingConn)
+			e2eutils.ExpectTrafficDistributed("fd00:cafe:4::1", 5000, "tcp", 100, suite.targetReplicas)
 		})
 
 		It("[IPv6] should distribute UDP traffic across targets", func() {
-			lastingConn, lostConn, err := e2eutils.SendTraffic("fd00:cafe:4::1", 5001, "udp", 100)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(lastingConn).To(HaveLen(2), "expected 2 targets, got: %v", lastingConn)
+			e2eutils.ExpectTrafficDistributed("fd00:cafe:4::1", 5001, "udp", 100, suite.targetReplicas)
 		})
 	})
 })

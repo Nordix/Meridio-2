@@ -72,45 +72,19 @@ func init() {
 			Context("Deployment", func() {
 				for _, gw := range suite.gateways {
 					It(fmt.Sprintf("[%s] should be Accepted", gw.name), func() {
-						Eventually(func(g Gomega) {
-							cmd := exec.Command("kubectl", "get", "gateway", gw.name, "-n", suite.namespace,
-								"-o", "jsonpath={.status.conditions[?(@.type=='Accepted')].status}")
-							out, err := utils.Run(cmd)
-							g.Expect(err).NotTo(HaveOccurred())
-							g.Expect(out).To(Equal("True"))
-						}).Should(Succeed())
+						e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Accepted")
 					})
 
 					It(fmt.Sprintf("[%s] should be Programmed", gw.name), func() {
-						Eventually(func(g Gomega) {
-							cmd := exec.Command("kubectl", "get", "gateway", gw.name, "-n", suite.namespace,
-								"-o", "jsonpath={.status.conditions[?(@.type=='Programmed')].status}")
-							out, err := utils.Run(cmd)
-							g.Expect(err).NotTo(HaveOccurred())
-							g.Expect(out).To(Equal("True"))
-						}).Should(Succeed())
+						e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Programmed")
 					})
 
 					It(fmt.Sprintf("[%s] should deploy an LB Pod", gw.name), func() {
-						Eventually(func(g Gomega) {
-							cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
-								"-l", fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", gw.name),
-								"-o", "jsonpath={.items[*].status.phase}")
-							out, err := utils.Run(cmd)
-							g.Expect(err).NotTo(HaveOccurred())
-							g.Expect(out).To(ContainSubstring("Running"))
-						}).Should(Succeed())
+						e2eutils.ExpectLBPodsRunning(suite.namespace, gw.name)
 					})
 
 					It(fmt.Sprintf("[%s] should have all LB Pod containers ready", gw.name), func() {
-						Eventually(func(g Gomega) {
-							cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
-								"-l", fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", gw.name),
-								"-o", "jsonpath={.items[*].status.containerStatuses[*].ready}")
-							out, err := utils.Run(cmd)
-							g.Expect(err).NotTo(HaveOccurred())
-							g.Expect(out).NotTo(ContainSubstring("false"), "all containers should be ready")
-						}).Should(Succeed())
+						e2eutils.ExpectLBPodContainersReady(suite.namespace, gw.name)
 					})
 				}
 			})
@@ -170,14 +144,11 @@ func init() {
 			Context("Traffic", func() {
 				for _, gw := range suite.gateways {
 					It(fmt.Sprintf("[%s] should answer ICMP ping on the VIP", gw.name), func() {
-						Eventually(func() error { return e2eutils.Ping(gw.vip) }).Should(Succeed())
+						e2eutils.ExpectVIPReachable(gw.vip)
 					})
 
 					It(fmt.Sprintf("[%s] should distribute TCP traffic across targets", gw.name), func() {
-						lastingConn, lostConn, err := e2eutils.SendTraffic(gw.vip, 5000, "tcp", 100)
-						Expect(err).NotTo(HaveOccurred())
-						Expect(lostConn).To(BeZero())
-						Expect(lastingConn).To(HaveLen(gw.targets))
+						e2eutils.ExpectTrafficDistributed(gw.vip, 5000, "tcp", 100, gw.targets)
 					})
 				}
 			})

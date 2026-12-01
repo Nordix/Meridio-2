@@ -223,103 +223,53 @@ var _ = Describe("BFD Detection", Label(labelSuiteBFDDetection, labelIPv4), Seri
 	// timeout in the phases below. Runs first thanks to Ordered.
 	Context("Deployment", func() {
 		It("should have the Gateway Accepted", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", bfdGateway, "-n", bfdNamespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Accepted')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
+			e2eutils.ExpectGatewayCondition(bfdNamespace, bfdGateway, "Accepted")
 		})
 
 		It("should have the Gateway Programmed", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", bfdGateway, "-n", bfdNamespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Programmed')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
+			e2eutils.ExpectGatewayCondition(bfdNamespace, bfdGateway, "Programmed")
+		})
+
+		It("should deploy an LB Pod", func() {
+			e2eutils.ExpectLBPodsRunning(bfdNamespace, bfdGateway)
 		})
 
 		It("should have all LB Pod containers ready", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "pods", "-n", bfdNamespace,
-					"-l", fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", bfdGateway),
-					"-o", "jsonpath={.items[*].status.containerStatuses[*].ready}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).NotTo(ContainSubstring("false"), "all containers should be ready")
-			}).Should(Succeed())
+			e2eutils.ExpectLBPodContainersReady(bfdNamespace, bfdGateway)
 		})
 
 		It("should populate Gateway status.addresses with the VIP", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", bfdGateway, "-n", bfdNamespace,
-					"-o", "jsonpath={.status.addresses[*].value}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(ContainSubstring(bfdVIP), "Gateway should have VIP %s in status", bfdVIP)
-			}).Should(Succeed())
+			e2eutils.ExpectGatewayAddresses(bfdNamespace, bfdGateway, bfdVIP)
 		})
 
 		It("should have the DistributionGroup Available", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "distg", bfdDG, "-n", bfdNamespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Available')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"), "%s should be Available", bfdDG)
-			}).Should(Succeed())
+			e2eutils.ExpectDistributionGroupsAvailable(bfdNamespace, bfdDG)
 		})
 
-		It("should have all ENCs Ready", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "enc", "-n", bfdNamespace,
-					"-o", "jsonpath={range .items[*]}{.status.conditions[?(@.type=='Ready')].status}{\"\\n\"}{end}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				lines := utils.GetNonEmptyLines(out)
-				g.Expect(lines).To(HaveLen(bfdTargetReplicas), "expected %d ENCs", bfdTargetReplicas)
-				for _, status := range lines {
-					g.Expect(status).To(Equal("True"), "all ENCs should be Ready")
-				}
-			}).Should(Succeed())
+		It(fmt.Sprintf("should create %s, one per target Pod", countOf(bfdTargetReplicas, "ENC")), func() {
+			e2eutils.ExpectENCCount(bfdNamespace, bfdTargetReplicas)
 		})
 
 		It(fmt.Sprintf("should have %s running", countOf(bfdTargetReplicas, "target Pod")), func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "pods", "-n", bfdNamespace,
-					"-l", fmt.Sprintf("app=%s", bfdTargetApp), "--field-selector=status.phase=Running",
-					"-o", "jsonpath={range .items[*]}{.metadata.name}{\"\\n\"}{end}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(utils.GetNonEmptyLines(out)).To(HaveLen(bfdTargetReplicas))
-			}).Should(Succeed())
+			e2eutils.ExpectRunningPods(bfdNamespace, "app="+bfdTargetApp, bfdTargetReplicas)
 		})
 
+		It("should have all ENCs Ready", func() {
+			e2eutils.ExpectENCsReady(bfdNamespace, bfdTargetReplicas)
+		})
 	})
 
 	Context("Traffic", func() {
 		It("should answer ICMP ping on the VIP", func() {
-			Eventually(func() error { return e2eutils.Ping(bfdVIP) }).
-				WithTimeout(30 * time.Second).Should(Succeed())
+			e2eutils.ExpectVIPReachable(bfdVIP)
 		})
 
 		It("should distribute TCP traffic across targets", func() {
-			lastingConn, lostConn, err := e2eutils.SendTraffic(bfdVIP, 5000, "tcp", bfdTrafficConns)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(lastingConn).To(HaveLen(bfdTargetReplicas),
-				"expected %d targets, got: %v", bfdTargetReplicas, lastingConn)
+			e2eutils.ExpectTrafficDistributed(bfdVIP, 5000, "tcp", bfdTrafficConns, bfdTargetReplicas)
 		})
 
 		It("should distribute UDP traffic across targets", func() {
-			lastingConn, lostConn, err := e2eutils.SendTraffic(bfdVIP, 5001, "udp", bfdTrafficConns)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(lastingConn).To(HaveLen(bfdTargetReplicas),
-				"expected %d targets, got: %v", bfdTargetReplicas, lastingConn)
+			e2eutils.ExpectTrafficDistributed(bfdVIP, 5001, "udp", bfdTrafficConns, bfdTargetReplicas)
 		})
 	})
 

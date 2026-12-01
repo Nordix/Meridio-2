@@ -73,12 +73,7 @@ var _ = Describe("Any Port Conversion", Label(labelSuiteAnyPort, labelIPv4), Ser
 			WithTimeout(30 * time.Second).WithPolling(2 * time.Second).Should(Succeed())
 
 		By("waiting for the DistributionGroup to be Available")
-		Eventually(func(g Gomega) {
-			out, err := utils.Run(exec.Command("kubectl", "get", "distg", dgName, "-n", namespace,
-				"-o", "jsonpath={.status.conditions[?(@.type=='Available')].status}"))
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(out).To(Equal("True"), "%s should be Available", dgName)
-		}).WithTimeout(120 * time.Second).WithPolling(2 * time.Second).Should(Succeed())
+		e2eutils.ExpectDistributionGroupsAvailable(namespace, dgName)
 
 		// Always restore the baseline destinationPorts so later specs see the
 		// original route, even if an assertion below fails mid-sequence.
