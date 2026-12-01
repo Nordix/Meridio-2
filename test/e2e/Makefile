@@ -168,6 +168,25 @@ endef
 
 # deploy-suite: Deploy a test suite
 # Args: $(1)=namespace, $(2)=suite-dir, $(3)=suite-label, $(4)=sllbr-deployments, $(5)=lb-template (optional)
+#
+# The controller-manager is rolled twice on purpose: the kustomize output does
+# not carry MERIDIO_TEMPLATE_PATH or the templates-override volume, so both are
+# applied afterwards with `set env` and `patch`, each creating a ReplicaSet.
+#
+# The readiness gate below therefore uses `rollout status`, not
+# `wait --for=condition=Available`. Available is satisfied by a single ready Pod
+# of *any* generation, so it can fire while the final ReplicaSet is still coming
+# up: in the failure this was taken from, cert-manager issued the webhook cert
+# late, the original Pod became Ready first, and the gate plus the webhook
+# dry-run probe were both served by that outgoing Pod. Three seconds later it
+# was terminated as the rollout completed, its endpoint was withdrawn, and the
+# next L34Route in routing.yaml reached the Service with no ready endpoint --
+# kube-proxy rejects that, which surfaces as "connection refused" 4ms after the
+# previous route was admitted.
+#
+# `rollout status` waits for the Deployment to be complete (new ReplicaSet fully
+# available, old ones scaled to zero), so Endpoints holds only the surviving Pod
+# before any suite manifest is applied.
 define deploy-suite
 	@NS=$(1); \
 	SUITE_DIR=$(2); \
@@ -186,7 +205,7 @@ define deploy-suite
 	if ! $(KUBECTL) get deployment meridio-2-controller-manager-$$SUITE_LABEL -n $$NS -o jsonpath='{.spec.template.spec.volumes[*].name}' | grep -q templates-override; then \
 		$(KUBECTL) patch deployment meridio-2-controller-manager-$$SUITE_LABEL -n $$NS --type=json -p='[{"op":"add","path":"/spec/template/spec/containers/0/volumeMounts/-","value":{"name":"templates-override","mountPath":"/templates-override"}},{"op":"add","path":"/spec/template/spec/volumes/-","value":{"name":"templates-override","configMap":{"name":"lb-template-override-'$$SUITE_LABEL'"}}}]'; \
 	fi; \
-	$(KUBECTL) wait --for=condition=Available --timeout=600s -n $$NS deployment/meridio-2-controller-manager-$$SUITE_LABEL; \
+	$(KUBECTL) rollout status --timeout=600s -n $$NS deployment/meridio-2-controller-manager-$$SUITE_LABEL; \
 	$(KUBECTL) wait --for=condition=Ready --timeout=60s -n $$NS certificate/meridio-2-serving-cert-$$SUITE_LABEL; \
 	timeout=60; elapsed=0; \
 	until $(KUBECTL) get endpoints -n $$NS meridio-2-webhook-service-$$SUITE_LABEL -o jsonpath='{.subsets[*].addresses[*].ip}' | grep -q .; do \
