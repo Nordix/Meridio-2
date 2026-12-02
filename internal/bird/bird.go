@@ -313,7 +313,7 @@ func (b *Bird) generateConfig(vips []string, routers []*meridio2v1alpha1.Gateway
 			}
 			data.BGPRouters = append(data.BGPRouters, rd)
 		default:
-			log.Info("unknown gateway protocol, skipping", "router", r.Name, "protocol", r.Spec.Protocol)
+			configLog.Info("Unknown gateway protocol, skipping", "router", r.Name, "protocol", r.Spec.Protocol)
 			continue
 		}
 		ifset[r.Spec.Interface] = true
