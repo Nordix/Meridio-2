@@ -34,6 +34,12 @@ BREAKOUT_NETWORK ?= kind-breakout
 MULTUS_VERSION ?= v4.1.2
 WHEREABOUTS_VERSION ?= v0.8.0
 
+# Memory for the Multus daemon, overriding the 50Mi upstream ships. Set as both
+# request and limit so the scheduler reserves the real footprint and the daemon
+# stays well below its request, which keeps it off the eviction shortlist under
+# node memory pressure. The value is headroom rather than a measured peak.
+MULTUS_MEMORY ?= 256Mi
+
 # Suites deployed per IP family by the CI aggregate targets. Listed in the same
 # order as the ##@ sections below: IPv4, IPv6, dual-stack.
 SUITES_IPV4 ?= bfd-detection md5 pod-cache-label sctp-multihoming separate-appnetwork-v4 separate-static-appnetwork shared-appnetwork tcp-ao ipv4-simple
@@ -77,6 +83,8 @@ kustomize: ## Install kustomize from parent Makefile.
 multus: ## Install Multus CNI.
 	@$(KUBECTL) get daemonset -n kube-system kube-multus-ds >/dev/null 2>&1 || { \
 		$(KUBECTL) apply -f https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/$(MULTUS_VERSION)/deployments/multus-daemonset.yml; \
+		$(KUBECTL) -n kube-system set resources daemonset kube-multus-ds -c kube-multus \
+			--requests=memory=$(MULTUS_MEMORY) --limits=memory=$(MULTUS_MEMORY); \
 		$(KUBECTL) rollout status daemonset kube-multus-ds -n kube-system --timeout=300s; \
 	}
 
