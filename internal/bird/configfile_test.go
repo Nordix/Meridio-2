@@ -162,7 +162,7 @@ func TestPrepareConfigFile(t *testing.T) {
 
 	t.Run("missing file gets the base config", func(t *testing.T) {
 		b := newTestBird(t, acceptConfig)
-		if err := b.prepareConfigFile(ctx); err != nil {
+		if err := b.prepareConfigFileLocked(ctx); err != nil {
 			t.Fatal(err)
 		}
 		base := readFile(t, b.ConfigFile)
@@ -177,7 +177,7 @@ func TestPrepareConfigFile(t *testing.T) {
 		if err := os.WriteFile(b.ConfigFile, []byte(previous), 0644); err != nil {
 			t.Fatal(err)
 		}
-		if err := b.prepareConfigFile(ctx); err != nil {
+		if err := b.prepareConfigFileLocked(ctx); err != nil {
 			t.Fatal(err)
 		}
 		if readFile(t, b.ConfigFile) != previous {
@@ -193,7 +193,7 @@ func TestPrepareConfigFile(t *testing.T) {
 		if err := os.WriteFile(b.ConfigFile, []byte(stale), 0644); err != nil {
 			t.Fatal(err)
 		}
-		if err := b.prepareConfigFile(ctx); err != nil {
+		if err := b.prepareConfigFileLocked(ctx); err != nil {
 			t.Fatalf("startup must recover from a rejected file, got %v", err)
 		}
 		if readFile(t, b.rejectedConfigFile()) != stale {
@@ -211,7 +211,7 @@ func TestPrepareConfigFile(t *testing.T) {
 		if err := os.WriteFile(b.ConfigFile, []byte(previous), 0644); err != nil {
 			t.Fatal(err)
 		}
-		if err := b.prepareConfigFile(ctx); err == nil {
+		if err := b.prepareConfigFileLocked(ctx); err == nil {
 			t.Error("expected error")
 		}
 		if readFile(t, b.ConfigFile) != previous {
@@ -223,7 +223,7 @@ func TestPrepareConfigFile(t *testing.T) {
 		b := newTestBird(t, func(_ context.Context, p string) error {
 			return &ConfigRejectedError{Path: p, Output: "bad log path", Err: errors.New("exit status 1")}
 		})
-		err := b.prepareConfigFile(ctx)
+		err := b.prepareConfigFileLocked(ctx)
 		if err == nil || !strings.Contains(err.Error(), "base BIRD config") || !strings.Contains(err.Error(), "bad log path") {
 			t.Errorf("expected base-config error with BIRD's diagnostic, got %v", err)
 		}

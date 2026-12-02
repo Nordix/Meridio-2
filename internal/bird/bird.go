@@ -181,7 +181,7 @@ func (b *Bird) Run(ctx context.Context) error {
 		return fmt.Errorf("BIRD is already running")
 	}
 
-	if err := b.prepareConfigFile(ctx); err != nil {
+	if err := b.prepareConfigFileLocked(ctx); err != nil {
 		b.mu.Unlock()
 		return err
 	}
@@ -256,7 +256,7 @@ func (b *Bird) Configure(ctx context.Context, vips []string, routers []*meridio2
 
 	// The file is replaced only if `bird -p` accepts the new config, so the
 	// file on disk always parses (also after a container restart).
-	if err := b.writeConfig(ctx, conf); err != nil {
+	if err := b.writeConfigLocked(ctx, conf); err != nil {
 		return err
 	}
 
@@ -350,12 +350,14 @@ func (b *Bird) rejectedConfigFile() string {
 	return b.ConfigFile + ".rejected"
 }
 
-// writeConfig replaces the config file with conf, but only if BIRD accepts
-// conf. The candidate is written next to the config file (same filesystem, so
-// the final rename is atomic) and validated with `bird -p` before the rename. A
-// rejected candidate is kept as <config>.rejected and the config file is left
-// untouched.
-func (b *Bird) writeConfig(ctx context.Context, conf string) error {
+// writeConfigLocked replaces the config file with conf, but only if BIRD
+// accepts conf. The candidate is written next to the config file (same
+// filesystem, so the final rename is atomic) and validated with `bird -p`
+// before the rename. A rejected candidate is kept as <config>.rejected and the
+// config file is left untouched.
+//
+// Must be called with b.mu held.
+func (b *Bird) writeConfigLocked(ctx context.Context, conf string) error {
 	tmp := b.ConfigFile + ".tmp"
 	if err := os.WriteFile(tmp, []byte(conf), 0644); err != nil {
 		return err
@@ -370,7 +372,7 @@ func (b *Bird) writeConfig(ctx context.Context, conf string) error {
 	return os.Rename(tmp, b.ConfigFile)
 }
 
-// prepareConfigFile makes sure BIRD is started on a config it can parse.
+// prepareConfigFileLocked makes sure BIRD is started on a config it can parse.
 //
 // The config file lives on an emptyDir that survives container restarts, so at
 // startup it may hold a config written by the previous container. If BIRD
@@ -382,7 +384,7 @@ func (b *Bird) writeConfig(ctx context.Context, conf string) error {
 // base config, which the first reconcile then extends.
 //
 // Must be called with b.mu held.
-func (b *Bird) prepareConfigFile(ctx context.Context) error {
+func (b *Bird) prepareConfigFileLocked(ctx context.Context) error {
 	_, err := os.Stat(b.ConfigFile)
 	switch {
 	case err == nil:
@@ -409,7 +411,7 @@ func (b *Bird) prepareConfigFile(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := b.writeConfig(ctx, conf); err != nil {
+	if err := b.writeConfigLocked(ctx, conf); err != nil {
 		return fmt.Errorf("writing base BIRD config: %w", err)
 	}
 	b.lastConfig = conf
