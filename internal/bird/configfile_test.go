@@ -69,7 +69,7 @@ func newTestBird(t *testing.T, check func(context.Context, string) error) *Bird 
 		t.Fatal(err)
 	}
 	b.nl = &netlinkMock{}
-	b.checkConfig = check
+	b.validateConfig = check
 	return b
 }
 
@@ -260,13 +260,13 @@ func TestLineWriter(t *testing.T) {
 	}
 }
 
-// TestCheckConfigWithBird runs the real `bird -p`. It is skipped when no bird
+// TestValidateConfigWithBird runs the real `bird -p`. It is skipped when no bird
 // binary is on PATH (e.g. on developer machines and in unit-test CI).
-func TestCheckConfigWithBird(t *testing.T) {
+func TestValidateConfigWithBird(t *testing.T) {
 	if _, err := exec.LookPath(birdBinary); err != nil {
 		t.Skip("bird binary not found on PATH")
 	}
-	b := newTestBird(t, checkConfigWithBird)
+	b := newTestBird(t, validateConfigWithBird)
 	ctx := context.Background()
 
 	if err := b.Configure(ctx, nil, testRouter("good"), nil); err != nil {
@@ -277,7 +277,7 @@ func TestCheckConfigWithBird(t *testing.T) {
 	if err := os.WriteFile(bad, []byte("protocol bgp {\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	err := checkConfigWithBird(ctx, bad)
+	err := validateConfigWithBird(ctx, bad)
 	rejected, ok := errors.AsType[*ConfigRejectedError](err)
 	if !ok || rejected.Output == "" {
 		t.Fatalf("expected *ConfigRejectedError with BIRD's diagnostic, got %v", err)
@@ -295,7 +295,7 @@ func TestRun_StartsDespiteRejectedConfigFile(t *testing.T) {
 			t.Skipf("%s binary not found on PATH", bin)
 		}
 	}
-	b := newTestBird(t, checkConfigWithBird)
+	b := newTestBird(t, validateConfigWithBird)
 	// Same path as the --bird-log flag.
 	if err := b.LogParams.Set("stderr:all"); err != nil {
 		t.Fatal(err)

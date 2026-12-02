@@ -81,9 +81,11 @@ type Bird struct {
 	lastConfig string // last written config for skip-if-unchanged guard
 	mu         sync.Mutex
 
-	// checkConfig reports whether BIRD would accept the config file at path.
-	// It is checkConfigWithBird in production and replaceable in tests.
-	checkConfig func(ctx context.Context, path string) error
+	// validateConfig runs BIRD's parser on the config file at path. It returns
+	// nil if BIRD accepts it, *ConfigRejectedError if BIRD rejects it, and any
+	// other error if the validation could not be run. It is
+	// validateConfigWithBird in production and replaceable in tests.
+	validateConfig func(ctx context.Context, path string) error
 }
 
 // daemonLog receives the BIRD daemon's own stdout/stderr output.
@@ -95,8 +97,15 @@ var configLog = logf.Log.WithName("bird-config")
 // birdBinary is the BIRD daemon executable, looked up on PATH.
 const birdBinary = "bird"
 
-// configCheckTimeout bounds a single `bird -p` run.
-const configCheckTimeout = 10 * time.Second
+// configValidationTimeout bounds a single `bird -p` run.
+// A validation normally takes milliseconds. Thus the bound only matters
+// if it hangs (e.g. a stopped or heavily throttled process).
+// The validation runs with b.mu held: at startup a hang would keep Run
+// from ever starting BIRD or returning an error, and while BIRD runs
+// it would block the monitor and Run's exit path.
+// On timeout the validation is killed and reported as an error,
+// not as a rejection, so the existing config is kept and the operation is retried.
+const configValidationTimeout = 10 * time.Second
 
 // ConfigRejectedError reports that BIRD refused to parse a config file. Output
 // holds BIRD's own diagnostic (file:line:column and reason).
@@ -112,12 +121,12 @@ func (e *ConfigRejectedError) Error() string {
 
 func (e *ConfigRejectedError) Unwrap() error { return e.Err }
 
-// checkConfigWithBird parses path with `bird -p` (parse only, no daemon, no
+// validateConfigWithBird parses path with `bird -p` (parse only, no daemon, no
 // effect on a running BIRD). A non-zero exit is returned as a
 // *ConfigRejectedError; any other failure (binary missing, timeout) is returned
 // as is, so callers can tell "BIRD said no" from "could not ask BIRD".
-func checkConfigWithBird(ctx context.Context, path string) error {
-	ctx, cancel := context.WithTimeout(ctx, configCheckTimeout)
+func validateConfigWithBird(ctx context.Context, path string) error {
+	ctx, cancel := context.WithTimeout(ctx, configValidationTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, birdBinary, "-p", "-c", path).CombinedOutput()
 	if err == nil {
@@ -155,9 +164,9 @@ func New(cfg Config) (*Bird, error) {
 	}
 	cfg.LogParams = slices.Clone(cfg.LogParams)
 	return &Bird{
-		Config:      cfg,
-		nl:          &netlink.Handle{},
-		checkConfig: checkConfigWithBird,
+		Config:         cfg,
+		nl:             &netlink.Handle{},
+		validateConfig: validateConfigWithBird,
 	}, nil
 }
 
@@ -343,7 +352,7 @@ func (b *Bird) rejectedConfigFile() string {
 
 // writeConfig replaces the config file with conf, but only if BIRD accepts
 // conf. The candidate is written next to the config file (same filesystem, so
-// the final rename is atomic) and checked with `bird -p` before the rename. A
+// the final rename is atomic) and validated with `bird -p` before the rename. A
 // rejected candidate is kept as <config>.rejected and the config file is left
 // untouched.
 func (b *Bird) writeConfig(ctx context.Context, conf string) error {
@@ -351,7 +360,7 @@ func (b *Bird) writeConfig(ctx context.Context, conf string) error {
 	if err := os.WriteFile(tmp, []byte(conf), 0644); err != nil {
 		return err
 	}
-	if err := b.checkConfig(ctx, tmp); err != nil {
+	if err := b.validateConfig(ctx, tmp); err != nil {
 		if _, ok := errors.AsType[*ConfigRejectedError](err); ok && os.Rename(tmp, b.rejectedConfigFile()) == nil {
 			return fmt.Errorf("%w (kept as %s)", err, b.rejectedConfigFile())
 		}
@@ -377,19 +386,19 @@ func (b *Bird) prepareConfigFile(ctx context.Context) error {
 	_, err := os.Stat(b.ConfigFile)
 	switch {
 	case err == nil:
-		checkErr := b.checkConfig(ctx, b.ConfigFile)
-		if checkErr == nil {
+		validateErr := b.validateConfig(ctx, b.ConfigFile)
+		if validateErr == nil {
 			return nil
 		}
-		if _, ok := errors.AsType[*ConfigRejectedError](checkErr); !ok {
-			// Could not check (e.g. timeout): do not discard a possibly
+		if _, ok := errors.AsType[*ConfigRejectedError](validateErr); !ok {
+			// Could not validate (e.g. timeout): do not discard a possibly
 			// valid config; fail and let the container restart retry.
-			return checkErr
+			return validateErr
 		}
 		if err := os.Rename(b.ConfigFile, b.rejectedConfigFile()); err != nil {
 			return fmt.Errorf("moving rejected BIRD config aside: %w", err)
 		}
-		configLog.Error(checkErr, "Existing BIRD config is invalid, starting BIRD with the base config",
+		configLog.Error(validateErr, "Existing BIRD config is invalid, starting BIRD with the base config",
 			"rejectedConfig", b.rejectedConfigFile())
 	case errors.Is(err, os.ErrNotExist):
 	default:
