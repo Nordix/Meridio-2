@@ -139,6 +139,7 @@ func TestConfigure_RejectedConfigKeepsLastGoodFile(t *testing.T) {
 	if !strings.Contains(readFile(t, b.ConfigFile), "fixed") {
 		t.Error("fixed config was not written")
 	}
+	assertNotExist(t, b.rejectedConfigFile())
 }
 
 func TestConfigure_CheckFailureIsNotARejection(t *testing.T) {

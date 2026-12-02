@@ -267,6 +267,11 @@ func (b *Bird) Configure(ctx context.Context, vips []string, routers []*meridio2
 	// If either fails, the next reconcile must retry.
 	b.lastConfig = conf
 
+	// The input that produced a rejected configuration has been fixed:
+	// drop the leftover, which may contain resolved keys.
+	if err := os.Remove(b.rejectedConfigFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		configLog.Error(err, "Failed to remove rejected BIRD config", "rejectedConfig", b.rejectedConfigFile())
+	}
 	return nil
 }
 
