@@ -83,13 +83,7 @@ var _ = Describe("Traffic Exclusion", Label(labelSuiteTrafficExclusion, labelIPv
 
 	// runningTargetPods returns the names of all Running target Pods.
 	runningTargetPods := func() []string {
-		out, err := utils.Run(exec.Command("kubectl", "get", "pods", "-n", namespace,
-			"-l", "app="+targetApp, "--field-selector=status.phase=Running",
-			"-o", "jsonpath={.items[*].metadata.name}"))
-		if err != nil {
-			return nil
-		}
-		return strings.Fields(out)
+		return e2eutils.GetPodNames(namespace, "app="+targetApp)
 	}
 
 	// podReady returns the container readiness ("true"/"false") of the

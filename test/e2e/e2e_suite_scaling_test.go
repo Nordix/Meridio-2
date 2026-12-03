@@ -74,9 +74,8 @@ const (
 )
 
 // scalingGwTestCase describes one gateway/VIP pair exercised by the scaling
-// tests. It follows the suite-specific test-case struct convention used by the
-// SCTP suite (sctpGwTestCase): shared field names (name, vip) plus fields
-// specific to this suite (family, tcpPort).
+// tests. It follows the suite-specific test-case struct convention: shared field
+// names (name, vip) plus fields specific to this suite (family, tcpPort).
 type scalingGwTestCase struct {
 	name    string
 	family  string // "IPv4" or "IPv6"
@@ -111,6 +110,11 @@ func trafficDurationFor(oldN, newN int) time.Duration {
 }
 
 // runningTargetCount returns the number of Running target-bds pods.
+//
+// Still hand-rolled rather than using ExpectRunningPods: the node-drain suite
+// polls it inside an Eventually with its own 3 minute budget (rescheduling
+// after a drain is slower than ordinary convergence), and the shared helper
+// owns its own Eventually with the suite-wide budget.
 func runningTargetCount(g Gomega) int {
 	cmd := exec.Command("kubectl", "get", "pods", "-n", scalingNamespace,
 		"-l", "app="+scalingTargetApp, "--field-selector=status.phase=Running",
@@ -242,9 +246,7 @@ func scaleStep(oldN, newN int) {
 
 	BeforeAll(func() {
 		By(fmt.Sprintf("confirming %d endpoints before scaling to %d", oldN, newN))
-		Eventually(func(g Gomega) {
-			g.Expect(runningTargetCount(g)).To(Equal(oldN))
-		}).Should(Succeed())
+		e2eutils.ExpectRunningPods(scalingNamespace, "app="+scalingTargetApp, oldN)
 		restartsBefore = mustMaxRestartCount()
 	})
 

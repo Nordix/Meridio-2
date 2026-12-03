@@ -30,8 +30,8 @@ import (
 )
 
 // Shared description of a deployable topology and the Deployment phase that
-// asserts it converged. Nine suites describe themselves with suiteTestCase, and
-// three build their Deployment phase from defineDeploymentPhase, so none of it
+// asserts it converged. Ten suites describe themselves with suiteTestCase, and
+// five build their Deployment phase from defineDeploymentPhase, so none of it
 // belongs in a file named after one suite.
 //
 // The spec tree is built here rather than in test/e2e/utils on purpose: this is
@@ -86,8 +86,9 @@ func (s suiteTestCase) diagnostics() e2eutils.DataPlaneDiagnostics {
 
 // defineDeploymentPhase adds the Deployment phase: the preliminary checks that
 // assert a topology converged, in dependency order. Shared so that the suites
-// which own a topology and the shared topologies that have no suite of their
-// own (see e2e_suite_topology_test.go) assert exactly the same things.
+// which own a topology and the shared topologies that have no suite of their own
+// (e2e_suite_ipv4simple_test.go, e2e_suite_shared_appnetwork_ds_test.go) assert
+// exactly the same things.
 func defineDeploymentPhase(suite suiteTestCase) {
 	Context("Deployment", func() {
 		for _, gw := range suite.gateways {

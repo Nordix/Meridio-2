@@ -69,8 +69,16 @@ that the same kind of assertion lands under the same phase name in every suite:
 | `Comparison` | assertions that relate two previously measured outcomes          |
 
 A suite may add its own phase when it genuinely has a domain-specific stage that
-none of the above describes — `Authentication`, `Key rotation`, `Scale-out`,
+none of the above describes — `Authentication`, `Key rotation`,
 `Detection with BFD`. Do not invent a synonym for a core phase.
+
+One exception to the "fold the varying parameter into the leaf" rule below: the
+scaling suite names a phase per transition (`Scale-out 2->3`, `Scale-in 31->2`)
+rather than one reusable `Scale-out`. Each step declares a `BeforeAll` that
+asserts the endpoint count it starts from, and Ginkgo runs every `BeforeAll` in
+an `Ordered` container before that container's first spec — so two steps sharing
+a phase would run the second step's precondition before the first had scaled
+anything. The container boundary is load-bearing here, not cosmetic.
 
 Do not append the suite name to a phase (`Deployment`, not `Deployment for MD5`)
 — level 1 already carries it. Do not use a phase that merely restates the

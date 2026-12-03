@@ -84,11 +84,11 @@ var _ = Describe("OpenShift CRC", Label(labelSuiteOpenShiftCRC), Ordered, func()
 			e2eutils.ExpectENCCount(suite.namespace, suite.targetReplicas)
 		})
 
-		It("should have target Pods Running", func() {
+		It(fmt.Sprintf("should have %s running with a sidecar", countOf(suite.targetReplicas, "target Pod")), func() {
 			e2eutils.ExpectRunningPods(suite.namespace, "app="+suite.targetApp, suite.targetReplicas)
 		})
 
-		It("should have ENCs Ready", func() {
+		It("should have all ENCs Ready", func() {
 			e2eutils.ExpectENCsReady(suite.namespace, suite.targetReplicas)
 		})
 

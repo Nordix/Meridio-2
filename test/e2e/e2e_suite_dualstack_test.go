@@ -58,7 +58,7 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 			e2eutils.ExpectENCCount(suite.namespace, suite.targetReplicas)
 		})
 
-		It("should have ENCs Ready", func() {
+		It("should have all ENCs Ready", func() {
 			e2eutils.ExpectENCsReady(suite.namespace, suite.targetReplicas)
 		})
 
