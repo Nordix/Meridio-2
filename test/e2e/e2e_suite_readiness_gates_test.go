@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -46,7 +45,13 @@ const (
 	rgVIPv6       = "fd00:cafe:4::1"
 )
 
-var _ = Describe("Readiness Gates", Label("dual-stack"), Serial, Ordered, func() {
+var _ = Describe("Readiness Gates", Label(labelSuiteReadinessGates, labelDualStack), Serial, Ordered, func() {
+	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+		Namespace:   rgNamespace,
+		Gateways:    map[string][]string{"gw-ds": {"dg-ds"}},
+		TargetLabel: "app=target-ds",
+	})
+
 	var lbPods []string
 
 	BeforeAll(func() {
@@ -68,242 +73,260 @@ var _ = Describe("Readiness Gates", Label("dual-stack"), Serial, Ordered, func()
 		}
 	})
 
-	It("LB Pods should have both readiness gates declared and conditions True", func() {
-		for _, pod := range lbPods {
-			cmd := exec.Command("kubectl", "get", "pod", pod, "-n", rgNamespace, "-o", "json")
-			out, err := utils.Run(cmd)
-			Expect(err).NotTo(HaveOccurred())
+	Context("Deployment", func() {
+		It("should declare both readiness gates on LB Pods with conditions True", func() {
+			By("reading the readiness gates declared on each LB Pod")
+			for _, pod := range lbPods {
+				cmd := exec.Command("kubectl", "get", "pod", pod, "-n", rgNamespace, "-o", "json")
+				out, err := utils.Run(cmd)
+				Expect(err).NotTo(HaveOccurred())
 
-			var p struct {
-				Spec struct {
-					ReadinessGates []struct {
-						ConditionType string `json:"conditionType"`
-					} `json:"readinessGates"`
-				} `json:"spec"`
-				Status struct {
-					Conditions []struct {
-						Type   string `json:"type"`
-						Status string `json:"status"`
-					} `json:"conditions"`
-				} `json:"status"`
-			}
-			Expect(utils.ParseJSON(out, &p)).To(Succeed())
+				var p struct {
+					Spec struct {
+						ReadinessGates []struct {
+							ConditionType string `json:"conditionType"`
+						} `json:"readinessGates"`
+					} `json:"spec"`
+					Status struct {
+						Conditions []struct {
+							Type   string `json:"type"`
+							Status string `json:"status"`
+						} `json:"conditions"`
+					} `json:"status"`
+				}
+				Expect(utils.ParseJSON(out, &p)).To(Succeed())
 
-			gateTypes := []string{}
-			for _, g := range p.Spec.ReadinessGates {
-				gateTypes = append(gateTypes, g.ConditionType)
-			}
-			Expect(gateTypes).To(ContainElement(rgGateIPv4))
-			Expect(gateTypes).To(ContainElement(rgGateIPv6))
+				gateTypes := make([]string, 0, len(p.Spec.ReadinessGates))
+				for _, g := range p.Spec.ReadinessGates {
+					gateTypes = append(gateTypes, g.ConditionType)
+				}
+				Expect(gateTypes).To(ContainElement(rgGateIPv4))
+				Expect(gateTypes).To(ContainElement(rgGateIPv6))
 
-			// Gates should already be True (deployment succeeded)
-			for _, c := range p.Status.Conditions {
-				if c.Type == rgGateIPv4 || c.Type == rgGateIPv6 {
-					Expect(c.Status).To(Equal("True"),
-						"Pod %s gate %s should be True", pod, c.Type)
+				By("checking both gates are already True after a successful deployment")
+				for _, c := range p.Status.Conditions {
+					if c.Type == rgGateIPv4 || c.Type == rgGateIPv6 {
+						Expect(c.Status).To(Equal("True"),
+							"Pod %s gate %s should be True", pod, c.Type)
+					}
 				}
 			}
-		}
+		})
+
+		It("should include all healthy LB Pod IPs in ENC next-hops for both IP families", func() {
+			By("collecting the LB Pod IPs for both families")
+			ipv4IPs := rgGetLBIPs(rgInterface, false)
+			ipv6IPs := rgGetLBIPs(rgInterface, true)
+			Expect(ipv4IPs).To(HaveLen(2), "Expected 2 LB IPv4 IPs")
+			Expect(ipv6IPs).To(HaveLen(2), "Expected 2 LB IPv6 IPs")
+
+			By("waiting for the ENC next-hops to include every LB Pod IP")
+			targetPod := rgGetTargetPod()
+			Eventually(func() []string {
+				return rgGetENCNextHops(targetPod)
+			}).WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
+				Should(ContainElements(ipv4IPs))
+			Eventually(func() []string {
+				return rgGetENCNextHops(targetPod)
+			}).WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
+				Should(ContainElements(ipv6IPs))
+		})
+
 	})
 
-	It("ENC next-hops should include all healthy LB Pod IPs for both IP families", func() {
-		ipv4IPs := rgGetLBIPs(rgInterface, false)
-		ipv6IPs := rgGetLBIPs(rgInterface, true)
-		Expect(ipv4IPs).To(HaveLen(2), "Expected 2 LB IPv4 IPs")
-		Expect(ipv6IPs).To(HaveLen(2), "Expected 2 LB IPv6 IPs")
+	Context("Traffic", func() {
+		It("should have end-to-end reachability for both IPv4 and IPv6 VIPs", func() {
+			// Catches infrastructure issues (route sync, NDP, nftables) before the
+			// disruptive phases below run.
+			By("pinging both VIPs from the VPN gateway")
+			Eventually(func() error {
+				return e2eutils.Ping(rgVIPv4)
+			}).WithTimeout(30*time.Second).WithPolling(2*time.Second).
+				Should(Succeed(), "IPv4 VIP should be reachable from VPN gateway")
+			Eventually(func() error {
+				return e2eutils.Ping(rgVIPv6)
+			}).WithTimeout(30*time.Second).WithPolling(2*time.Second).
+				Should(Succeed(), "IPv6 VIP should be reachable from VPN gateway")
+		})
 
-		targetPod := rgGetTargetPod()
-		Eventually(func() []string {
-			return rgGetENCNextHops(targetPod)
-		}).WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
-			Should(ContainElements(ipv4IPs))
-		Eventually(func() []string {
-			return rgGetENCNextHops(targetPod)
-		}).WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
-			Should(ContainElements(ipv6IPs))
 	})
 
-	It("should have end-to-end reachability for both IPv4 and IPv6 VIPs", func() {
-		// Verify traffic works before running disruptive tests.
-		// This catches infrastructure issues (route sync, NDP, nftables) early.
-		Eventually(func() error {
-			return e2eutils.Ping(rgVIPv4)
-		}).WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
-			Should(Succeed(), "IPv4 VIP should be reachable from VPN gateway")
-		Eventually(func() error {
-			return e2eutils.Ping(rgVIPv6)
-		}).WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
-			Should(Succeed(), "IPv6 VIP should be reachable from VPN gateway")
-	})
+	Context("Disruption", func() {
+		It("should set ipv4 gate False and exclude Pod from IPv4 next-hops when IPv4 BGP drops", func() {
+			By("disabling IPv4 BGP on both LB Pods")
+			for _, pod := range lbPods {
+				rgBirdctl(pod, "disable", rgProtocolV4)
+			}
 
-	It("should set ipv4 gate False and exclude Pod from IPv4 next-hops when IPv4 BGP drops", func() {
-		// Disable IPv4 BGP on both LB Pods to cause full IPv4 degradation
-		for _, pod := range lbPods {
-			rgBirdctl(pod, "disable", rgProtocolV4)
-		}
+			By("waiting for the ipv4 gate to go False on both Pods, ipv6 unaffected")
+			for _, pod := range lbPods {
+				Eventually(func() string {
+					return rgGetGateCondition(pod, rgGateIPv4)
+				}).WithTimeout(15 * time.Second).WithPolling(1 * time.Second).
+					Should(Equal("False"))
+				Expect(rgGetGateCondition(pod, rgGateIPv6)).To(Equal("True"))
+			}
 
-		// Both Pods should have IPv4 gate False, IPv6 gate unaffected
-		for _, pod := range lbPods {
-			Eventually(func() string {
-				return rgGetGateCondition(pod, rgGateIPv4)
-			}).WithTimeout(15 * time.Second).WithPolling(1 * time.Second).
+			By("verifying the IPv4 next-hops are withdrawn while the IPv6 ones remain")
+			targetPod := rgGetTargetPod()
+			for _, pod := range lbPods {
+				podIPv4 := rgGetSinglePodIP(pod, rgInterface, false)
+				podIPv6 := rgGetSinglePodIP(pod, rgInterface, true)
+				Eventually(func() []string {
+					return rgGetENCNextHops(targetPod)
+				}).WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
+					ShouldNot(ContainElement(podIPv4))
+				hops := rgGetENCNextHops(targetPod)
+				Expect(hops).To(ContainElement(podIPv6))
+			}
+
+			By("verifying IPv4 traffic fails while IPv6 keeps flowing")
+			Eventually(func() error { return e2eutils.Ping(rgVIPv4) }).
+				WithTimeout(15*time.Second).WithPolling(2*time.Second).
+				ShouldNot(Succeed(), "IPv4 ping should fail with all IPv4 gates False")
+
+			// IPv6 traffic continues flowing
+			Expect(e2eutils.Ping(rgVIPv6)).To(Succeed(), "IPv6 ping should still work")
+		})
+
+		It("should not change the ipv4 gate status on a link flap", func() {
+			disruptedPod := lbPods[0]
+
+			By("flapping IPv4 BGP on one LB Pod")
+			rgBirdctl(disruptedPod, "enable", rgProtocolV4)
+			time.Sleep(1 * time.Second)
+			rgBirdctl(disruptedPod, "disable", rgProtocolV4)
+
+			Consistently(func() string {
+				return rgGetGateCondition(disruptedPod, rgGateIPv4)
+			}).WithTimeout(5 * time.Second).WithPolling(1 * time.Second).
 				Should(Equal("False"))
-			Expect(rgGetGateCondition(pod, rgGateIPv6)).To(Equal("True"))
-		}
 
-		// All IPv4 IPs excluded from ENC next-hops, IPv6 IPs remain
-		targetPod := rgGetTargetPod()
-		for _, pod := range lbPods {
-			podIPv4 := rgGetSinglePodIP(pod, rgInterface, false)
-			podIPv6 := rgGetSinglePodIP(pod, rgInterface, true)
-			Eventually(func() []string {
-				return rgGetENCNextHops(targetPod)
-			}).WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
-				ShouldNot(ContainElement(podIPv4))
-			hops := rgGetENCNextHops(targetPod)
-			Expect(hops).To(ContainElement(podIPv6))
-		}
+			By("verifying the flap did not restore the IPv4 path")
+			Expect(e2eutils.Ping(rgVIPv4)).NotTo(Succeed(), "IPv4 ping should still fail after flap")
+			// IPv6 unaffected
+			Expect(e2eutils.Ping(rgVIPv6)).To(Succeed(), "IPv6 ping should still work")
+		})
 
-		// IPv4 traffic should fail (no healthy IPv4 path)
-		Eventually(func() error { return e2eutils.Ping(rgVIPv4) }).
-			WithTimeout(15 * time.Second).WithPolling(2 * time.Second).
-			ShouldNot(Succeed(), "IPv4 ping should fail with all IPv4 gates False")
+		It("should set ipv6 gate False when IPv6 BGP drops", func() {
+			By("disabling IPv6 BGP on both LB Pods")
+			for _, pod := range lbPods {
+				rgBirdctl(pod, "disable", rgProtocolV6)
+			}
 
-		// IPv6 traffic continues flowing
-		Expect(e2eutils.Ping(rgVIPv6)).To(Succeed(), "IPv6 ping should still work")
-	})
+			By("waiting for the ipv6 gate to go False on both Pods, ipv4 still False")
+			for _, pod := range lbPods {
+				Eventually(func() string {
+					return rgGetGateCondition(pod, rgGateIPv6)
+				}).WithTimeout(15 * time.Second).WithPolling(1 * time.Second).
+					Should(Equal("False"))
+				Expect(rgGetGateCondition(pod, rgGateIPv4)).To(Equal("False"))
+			}
 
-	It("link flap should not change ipv4 gate status", func() {
-		disruptedPod := lbPods[0]
+			By("verifying the IPv6 next-hops are withdrawn")
+			targetPod := rgGetTargetPod()
+			for _, pod := range lbPods {
+				podIPv6 := rgGetSinglePodIP(pod, rgInterface, true)
+				Eventually(func() []string {
+					return rgGetENCNextHops(targetPod)
+				}).WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
+					ShouldNot(ContainElement(podIPv6))
+			}
 
-		rgBirdctl(disruptedPod, "enable", rgProtocolV4)
-		time.Sleep(1 * time.Second)
-		rgBirdctl(disruptedPod, "disable", rgProtocolV4)
+			By("verifying both families are now unreachable")
+			Eventually(func() error { return e2eutils.Ping(rgVIPv6) }).
+				WithTimeout(15*time.Second).WithPolling(2*time.Second).
+				ShouldNot(Succeed(), "IPv6 ping should fail with all IPv6 gates False")
 
-		Consistently(func() string {
-			return rgGetGateCondition(disruptedPod, rgGateIPv4)
-		}).WithTimeout(5 * time.Second).WithPolling(1 * time.Second).
-			Should(Equal("False"))
+			// IPv4 also still down (from TC3)
+			Expect(e2eutils.Ping(rgVIPv4)).NotTo(Succeed(), "IPv4 ping should still fail")
+		})
 
-		// IPv4 traffic still blocked (flap did not restore the path)
-		Expect(e2eutils.Ping(rgVIPv4)).NotTo(Succeed(), "IPv4 ping should still fail after flap")
-		// IPv6 unaffected
-		Expect(e2eutils.Ping(rgVIPv6)).To(Succeed(), "IPv6 ping should still work")
-	})
+		It("should not change the ipv6 gate status on a link flap", func() {
+			disruptedPod := lbPods[0]
 
-	It("should set ipv6 gate False when IPv6 BGP drops", func() {
-		// Disable IPv6 BGP on both LB Pods to cause full IPv6 degradation
-		for _, pod := range lbPods {
-			rgBirdctl(pod, "disable", rgProtocolV6)
-		}
+			By("flapping IPv6 BGP on one LB Pod")
+			rgBirdctl(disruptedPod, "enable", rgProtocolV6)
+			time.Sleep(1 * time.Second)
+			rgBirdctl(disruptedPod, "disable", rgProtocolV6)
 
-		// Both Pods should have IPv6 gate False, IPv4 still False (from TC3)
-		for _, pod := range lbPods {
-			Eventually(func() string {
-				return rgGetGateCondition(pod, rgGateIPv6)
-			}).WithTimeout(15 * time.Second).WithPolling(1 * time.Second).
+			Consistently(func() string {
+				return rgGetGateCondition(disruptedPod, rgGateIPv6)
+			}).WithTimeout(5 * time.Second).WithPolling(1 * time.Second).
 				Should(Equal("False"))
-			Expect(rgGetGateCondition(pod, rgGateIPv4)).To(Equal("False"))
-		}
 
-		// All IPv6 IPs excluded from ENC next-hops
-		targetPod := rgGetTargetPod()
-		for _, pod := range lbPods {
-			podIPv6 := rgGetSinglePodIP(pod, rgInterface, true)
-			Eventually(func() []string {
-				return rgGetENCNextHops(targetPod)
-			}).WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
-				ShouldNot(ContainElement(podIPv6))
-		}
+			By("verifying the flap did not restore either family")
+			Expect(e2eutils.Ping(rgVIPv6)).NotTo(Succeed(), "IPv6 ping should still fail after flap")
+			Expect(e2eutils.Ping(rgVIPv4)).NotTo(Succeed(), "IPv4 ping should still fail")
+		})
 
-		// IPv6 traffic should fail (no healthy IPv6 path)
-		Eventually(func() error { return e2eutils.Ping(rgVIPv6) }).
-			WithTimeout(15 * time.Second).WithPolling(2 * time.Second).
-			ShouldNot(Succeed(), "IPv6 ping should fail with all IPv6 gates False")
-
-		// IPv4 also still down (from TC3)
-		Expect(e2eutils.Ping(rgVIPv4)).NotTo(Succeed(), "IPv4 ping should still fail")
 	})
 
-	It("link flap should not change ipv6 gate status", func() {
-		disruptedPod := lbPods[0]
+	Context("Recovery", func() {
+		It("should restore ipv4 gate True and re-include Pod after IPv4 BGP recovery", func() {
+			By("re-enabling IPv4 BGP on both LB Pods")
+			for _, pod := range lbPods {
+				rgBirdctl(pod, "enable", rgProtocolV4)
+			}
 
-		rgBirdctl(disruptedPod, "enable", rgProtocolV6)
-		time.Sleep(1 * time.Second)
-		rgBirdctl(disruptedPod, "disable", rgProtocolV6)
+			By("waiting for the ipv4 gate to return to True")
+			for _, pod := range lbPods {
+				Eventually(func() string {
+					return rgGetGateCondition(pod, rgGateIPv4)
+				}).WithTimeout(60 * time.Second).WithPolling(2 * time.Second).
+					Should(Equal("True"))
+				// IPv6 still False (disabled in TC5)
+				Expect(rgGetGateCondition(pod, rgGateIPv6)).To(Equal("False"))
+			}
 
-		Consistently(func() string {
-			return rgGetGateCondition(disruptedPod, rgGateIPv6)
-		}).WithTimeout(5 * time.Second).WithPolling(1 * time.Second).
-			Should(Equal("False"))
+			By("verifying the IPv4 next-hops are re-included")
+			targetPod := rgGetTargetPod()
+			for _, pod := range lbPods {
+				podIPv4 := rgGetSinglePodIP(pod, rgInterface, false)
+				Eventually(func() []string {
+					return rgGetENCNextHops(targetPod)
+				}).WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
+					Should(ContainElement(podIPv4))
+			}
 
-		// Traffic still blocked on both families
-		Expect(e2eutils.Ping(rgVIPv6)).NotTo(Succeed(), "IPv6 ping should still fail after flap")
-		Expect(e2eutils.Ping(rgVIPv4)).NotTo(Succeed(), "IPv4 ping should still fail")
+			By("verifying IPv4 traffic resumes")
+			Eventually(func() error { return e2eutils.Ping(rgVIPv4) }).
+				WithTimeout(30*time.Second).WithPolling(2*time.Second).
+				Should(Succeed(), "IPv4 ping should resume after recovery")
+		})
+
+		It("should restore ipv6 gate True and re-include Pod after IPv6 BGP recovery", func() {
+			By("re-enabling IPv6 BGP on both LB Pods")
+			for _, pod := range lbPods {
+				rgBirdctl(pod, "enable", rgProtocolV6)
+			}
+
+			By("waiting for the ipv6 gate to return to True")
+			for _, pod := range lbPods {
+				Eventually(func() string {
+					return rgGetGateCondition(pod, rgGateIPv6)
+				}).WithTimeout(60 * time.Second).WithPolling(2 * time.Second).
+					Should(Equal("True"))
+				Expect(rgGetGateCondition(pod, rgGateIPv4)).To(Equal("True"))
+			}
+
+			By("verifying the IPv6 next-hops are re-included")
+			targetPod := rgGetTargetPod()
+			for _, pod := range lbPods {
+				podIPv6 := rgGetSinglePodIP(pod, rgInterface, true)
+				Eventually(func() []string {
+					return rgGetENCNextHops(targetPod)
+				}).WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
+					Should(ContainElement(podIPv6))
+			}
+
+			By("verifying IPv6 traffic resumes")
+			Eventually(func() error { return e2eutils.Ping(rgVIPv6) }).
+				WithTimeout(30*time.Second).WithPolling(2*time.Second).
+				Should(Succeed(), "IPv6 ping should resume after recovery")
+		})
 	})
 
-	It("should restore ipv4 gate True and re-include Pod after IPv4 BGP recovery", func() {
-		// Re-enable IPv4 BGP on both Pods
-		for _, pod := range lbPods {
-			rgBirdctl(pod, "enable", rgProtocolV4)
-		}
-
-		// Both Pods should recover IPv4 gate to True
-		for _, pod := range lbPods {
-			Eventually(func() string {
-				return rgGetGateCondition(pod, rgGateIPv4)
-			}).WithTimeout(60 * time.Second).WithPolling(2 * time.Second).
-				Should(Equal("True"))
-			// IPv6 still False (disabled in TC5)
-			Expect(rgGetGateCondition(pod, rgGateIPv6)).To(Equal("False"))
-		}
-
-		// All IPv4 IPs re-included in ENC next-hops
-		targetPod := rgGetTargetPod()
-		for _, pod := range lbPods {
-			podIPv4 := rgGetSinglePodIP(pod, rgInterface, false)
-			Eventually(func() []string {
-				return rgGetENCNextHops(targetPod)
-			}).WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
-				Should(ContainElement(podIPv4))
-		}
-
-		// IPv4 traffic resumes
-		Eventually(func() error { return e2eutils.Ping(rgVIPv4) }).
-			WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
-			Should(Succeed(), "IPv4 ping should resume after recovery")
-	})
-
-	It("should restore ipv6 gate True and re-include Pod after IPv6 BGP recovery", func() {
-		// Re-enable IPv6 BGP on both Pods
-		for _, pod := range lbPods {
-			rgBirdctl(pod, "enable", rgProtocolV6)
-		}
-
-		// Both Pods should recover IPv6 gate to True
-		for _, pod := range lbPods {
-			Eventually(func() string {
-				return rgGetGateCondition(pod, rgGateIPv6)
-			}).WithTimeout(60 * time.Second).WithPolling(2 * time.Second).
-				Should(Equal("True"))
-			Expect(rgGetGateCondition(pod, rgGateIPv4)).To(Equal("True"))
-		}
-
-		// All IPv6 IPs re-included in ENC next-hops
-		targetPod := rgGetTargetPod()
-		for _, pod := range lbPods {
-			podIPv6 := rgGetSinglePodIP(pod, rgInterface, true)
-			Eventually(func() []string {
-				return rgGetENCNextHops(targetPod)
-			}).WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
-				Should(ContainElement(podIPv6))
-		}
-
-		// IPv6 traffic resumes
-		Eventually(func() error { return e2eutils.Ping(rgVIPv6) }).
-			WithTimeout(30 * time.Second).WithPolling(2 * time.Second).
-			Should(Succeed(), "IPv6 ping should resume after recovery")
-	})
 })
 
 // rgBirdctl runs a birdc command on the router container of an LB Pod.
@@ -336,7 +359,7 @@ func rgGetLBIPs(iface string, ipv6 bool) []string {
 		return nil
 	}
 	var ips []string
-	for _, pod := range strings.Fields(out) {
+	for pod := range strings.FieldsSeq(out) {
 		ip := rgGetSinglePodIP(pod, iface, ipv6)
 		if ip != "" {
 			ips = append(ips, ip)

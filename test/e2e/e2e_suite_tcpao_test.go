@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -23,7 +22,6 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
-	"time"
 
 	e2eutils "github.com/nordix/meridio-2/test/e2e/utils"
 	"github.com/nordix/meridio-2/test/utils"
@@ -37,6 +35,8 @@ var tcpaoTestCases = []suiteTestCase{
 		namespace:      "e2e-tcp-ao",
 		targetApp:      "target-tao",
 		targetReplicas: 2,
+		lbReplicas:     2,
+		suiteLabel:     labelSuiteTCPAO,
 		gateways: []gwTestCase{
 			{name: "gw-t1", vip: "60.0.0.1", targets: 2, dgName: "dg-t1"},
 			{name: "gw-t2", vip: "60.0.0.2", targets: 2, dgName: "dg-t2"},
@@ -65,64 +65,37 @@ func parseSinceFromShowProtocols(showProtocols, gwName string) string {
 	return since
 }
 
-var _ = Describe("E2E TCP-AO Test Suite", Label("ipv4"), func() {
-	SetDefaultEventuallyTimeout(5 * time.Minute)
-	SetDefaultEventuallyPollingInterval(2 * time.Second)
-
+// Each table entry becomes its own top-level tree, so the report reads
+// "<Suite> > <Phase> > <spec>" with no wrapper level.
+func init() {
 	for _, suite := range tcpaoTestCases {
-		suite := suite
-		Describe(suite.name, Ordered, func() {
-			Context("Deployment for TCP-AO", func() {
+		Describe(suite.name, Label(suite.suiteLabel, labelIPv4), Ordered, func() {
+			e2eutils.DumpDiagnosticsOnFailure(suite.diagnostics())
+
+			Context("Deployment", func() {
 				for _, gw := range suite.gateways {
-					gw := gw
-					It(fmt.Sprintf("should have %s Accepted", gw.name), func() {
-						Eventually(func(g Gomega) {
-							cmd := exec.Command("kubectl", "get", "gateway", gw.name, "-n", suite.namespace,
-								"-o", "jsonpath={.status.conditions[?(@.type=='Accepted')].status}")
-							out, err := utils.Run(cmd)
-							g.Expect(err).NotTo(HaveOccurred())
-							g.Expect(out).To(Equal("True"))
-						}).Should(Succeed())
+					It(fmt.Sprintf("[%s] should be Accepted", gw.name), func() {
+						e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Accepted")
 					})
 
-					It(fmt.Sprintf("should have %s Programmed", gw.name), func() {
-						Eventually(func(g Gomega) {
-							cmd := exec.Command("kubectl", "get", "gateway", gw.name, "-n", suite.namespace,
-								"-o", "jsonpath={.status.conditions[?(@.type=='Programmed')].status}")
-							out, err := utils.Run(cmd)
-							g.Expect(err).NotTo(HaveOccurred())
-							g.Expect(out).To(Equal("True"))
-						}).Should(Succeed())
+					It(fmt.Sprintf("[%s] should be Programmed", gw.name), func() {
+						e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Programmed")
 					})
 
-					It(fmt.Sprintf("should deploy LB Pod for %s", gw.name), func() {
-						Eventually(func(g Gomega) {
-							cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
-								"-l", fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", gw.name),
-								"-o", "jsonpath={.items[*].status.phase}")
-							out, err := utils.Run(cmd)
-							g.Expect(err).NotTo(HaveOccurred())
-							g.Expect(out).To(ContainSubstring("Running"))
-						}).Should(Succeed())
+					It(fmt.Sprintf("[%s] should deploy %s", gw.name, countOf(suite.lbPodCount(), "LB Pod")), func() {
+						e2eutils.ExpectLBPodsRunning(suite.namespace, gw.name, suite.lbPodCount())
 					})
 
-					It(fmt.Sprintf("should have %s LB Pod containers ready", gw.name), func() {
-						Eventually(func(g Gomega) {
-							cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
-								"-l", fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", gw.name),
-								"-o", "jsonpath={.items[*].status.containerStatuses[*].ready}")
-							out, err := utils.Run(cmd)
-							g.Expect(err).NotTo(HaveOccurred())
-							g.Expect(out).NotTo(ContainSubstring("false"), "all containers should be ready")
-						}).Should(Succeed())
+					It(fmt.Sprintf("[%s] should have all LB Pod containers ready", gw.name), func() {
+						e2eutils.ExpectLBPodContainersReady(suite.namespace, gw.name)
 					})
 				}
 			})
 
-			Context("BGP configuration ready with TCP-AO for Bird", func() {
+			Context("Authentication", func() {
 				for _, gw := range suite.gateways {
-					gw := gw
-					It(fmt.Sprintf("should have TCP-AO configured in BIRD for %s", gw.name), func() {
+					It(fmt.Sprintf("[%s] should have TCP-AO configured in BIRD", gw.name), func() {
+						By("reading the rendered bird.conf from the router container")
 						Eventually(func(g Gomega) {
 							// Get pod name first since kubectl exec doesn't support -l
 							cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
@@ -149,7 +122,8 @@ var _ = Describe("E2E TCP-AO Test Suite", Label("ipv4"), func() {
 								`secret hex:6d792d6e65772d6d61737465722d6b65792d666f722d726f746174696f6e; # "my-new-master-key-for-rotation"`))
 						}).Should(Succeed())
 					})
-					It(fmt.Sprintf("BGP is Up %s", gw.name), func() {
+					It(fmt.Sprintf("[%s] should have the BGP session Established", gw.name), func() {
+						By("reading the BGP session state from BIRD")
 						Eventually(func(g Gomega) {
 							// Get pod name first since kubectl exec doesn't support -l
 							cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
@@ -172,23 +146,19 @@ var _ = Describe("E2E TCP-AO Test Suite", Label("ipv4"), func() {
 				}
 			})
 
-			Context("Traffic flows through TCP-AO authenticated sessions", func() {
+			Context("Traffic", func() {
 				for _, gw := range suite.gateways {
-					gw := gw
-					It(fmt.Sprintf("should reach %s VIP via ping", gw.name), func() {
-						Eventually(func() error { return e2eutils.Ping(gw.vip) }).Should(Succeed())
+					It(fmt.Sprintf("[%s] should answer ICMP ping on the VIP", gw.name), func() {
+						e2eutils.ExpectVIPReachable(gw.vip)
 					})
 
-					It(fmt.Sprintf("should distribute %s TCP traffic across targets", gw.name), func() {
-						lastingConn, lostConn, err := e2eutils.SendTraffic(gw.vip, 5000, "tcp", 100)
-						Expect(err).NotTo(HaveOccurred())
-						Expect(lostConn).To(BeZero())
-						Expect(len(lastingConn)).To(Equal(gw.targets))
+					It(fmt.Sprintf("[%s] should distribute TCP traffic across targets", gw.name), func() {
+						e2eutils.ExpectTrafficDistributed(gw.vip, 5000, "tcp", 100, gw.targets)
 					})
 				}
 			})
 
-			Context("TCP-AO enforcement (negative test)", func() {
+			Context("Negative", func() {
 				It("should lose BGP session when Secret has wrong key", func() {
 					gw := suite.gateways[0]
 
@@ -249,8 +219,8 @@ var _ = Describe("E2E TCP-AO Test Suite", Label("ipv4"), func() {
 			// updated on the vpn-gateway side - which do not want to look at, because it's not
 			// accessible via k8s. On the SLLBR side, this only updates `RNext key` - that's what we
 			// assert for.
-			Context("TCP-AO key rotation", func() {
-				It("new preferred key should update RNext key", func() {
+			Context("Key rotation", func() {
+				It("should update the RNext key when a new preferred key is set", func() {
 					gw := suite.gateways[0]
 
 					cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
@@ -305,7 +275,7 @@ var _ = Describe("E2E TCP-AO Test Suite", Label("ipv4"), func() {
 						g.Expect(out).To(MatchRegexp(`RNext key:\s+2`))
 					}).Should(Succeed())
 
-					By("BGP is still up")
+					By("re-reading the BGP session state after the key rotation")
 					Eventually(func(g Gomega) {
 						cmd = exec.Command("kubectl", "exec", "-n", suite.namespace,
 							podName, "-c", "router", "--",
@@ -321,7 +291,7 @@ var _ = Describe("E2E TCP-AO Test Suite", Label("ipv4"), func() {
 					showAfter, err := utils.Run(cmd)
 					Expect(err).NotTo(HaveOccurred())
 
-					By("BGP session was not re-established")
+					By("comparing the session uptime before and after the rotation")
 					sinceBefore := parseSinceFromShowProtocols(showBefore, gw.name)
 					sinceAfter := parseSinceFromShowProtocols(showAfter, gw.name)
 					Expect(sinceBefore).NotTo(Equal(""))
@@ -333,4 +303,4 @@ var _ = Describe("E2E TCP-AO Test Suite", Label("ipv4"), func() {
 
 		})
 	}
-})
+}

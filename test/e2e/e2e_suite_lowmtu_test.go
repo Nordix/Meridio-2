@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -21,20 +20,18 @@ package e2e
 
 import (
 	"fmt"
-	"os/exec"
-	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	e2eutils "github.com/nordix/meridio-2/test/e2e/utils"
-	"github.com/nordix/meridio-2/test/utils"
 )
 
 var lowMTUTestCase = suiteTestCase{
-	name:      "Low MTU",
-	namespace: "e2e-ipv4-simple",
-	targetApp: "target-m",
+	name:       "Low MTU",
+	namespace:  "e2e-ipv4-simple",
+	targetApp:  "target-m",
+	suiteLabel: labelSuiteLowMTU,
 	gateways: []gwTestCase{
 		{name: "gw-m1", vip: "40.0.0.1", targets: 2},
 	},
@@ -46,34 +43,19 @@ var lowMTUTestCase = suiteTestCase{
 //
 // Pinned to the ipv4-simple topology (shared with the BGP and Resiliency
 // suites), so it is Serial to avoid running concurrently under `ginkgo -p`.
-var _ = Describe(lowMTUTestCase.name, Label("ipv4"), Serial, Ordered, func() {
-	SetDefaultEventuallyTimeout(5 * time.Minute)
-	SetDefaultEventuallyPollingInterval(2 * time.Second)
-
+var _ = Describe(lowMTUTestCase.name, Label(lowMTUTestCase.suiteLabel, labelIPv4), Serial, Ordered, func() {
 	suite := lowMTUTestCase
+
+	e2eutils.DumpDiagnosticsOnFailure(suite.diagnostics())
 
 	Context("Deployment", func() {
 		for _, gw := range suite.gateways {
-			gw := gw
-			It(fmt.Sprintf("should have %s Accepted", gw.name), func() {
-				Eventually(func(g Gomega) {
-					cmd := exec.Command("kubectl", "get", "gateway", gw.name, "-n", suite.namespace,
-						"-o", "jsonpath={.status.conditions[?(@.type=='Accepted')].status}")
-					out, err := utils.Run(cmd)
-					g.Expect(err).NotTo(HaveOccurred())
-					g.Expect(out).To(Equal("True"))
-				}).Should(Succeed())
+			It(fmt.Sprintf("[%s] should be Accepted", gw.name), func() {
+				e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Accepted")
 			})
 
-			It(fmt.Sprintf("should deploy LB Pod for %s", gw.name), func() {
-				Eventually(func(g Gomega) {
-					cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
-						"-l", fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", gw.name),
-						"-o", "jsonpath={.items[*].status.phase}")
-					out, err := utils.Run(cmd)
-					g.Expect(err).NotTo(HaveOccurred())
-					g.Expect(out).To(ContainSubstring("Running"))
-				}).Should(Succeed())
+			It(fmt.Sprintf("[%s] should deploy %s", gw.name, countOf(suite.lbPodCount(), "LB Pod")), func() {
+				e2eutils.ExpectLBPodsRunning(suite.namespace, gw.name, suite.lbPodCount())
 			})
 		}
 	})
@@ -86,25 +68,18 @@ var _ = Describe(lowMTUTestCase.name, Label("ipv4"), Serial, Ordered, func() {
 			}
 		})
 
-		Context("ICMP reachability", func() {
-			for _, gw := range suite.gateways {
-				gw := gw
-				It("handles ping on "+gw.name+" VIP", func() {
-					Eventually(func() error { return e2eutils.Ping(gw.vip) }).
-						WithTimeout(30 * time.Second).Should(Succeed())
-				})
-			}
-		})
+		for _, gw := range suite.gateways {
+			It(fmt.Sprintf("[%s] should answer ICMP ping on the VIP", gw.name), func() {
+				e2eutils.ExpectVIPReachable(gw.vip)
+			})
+		}
 
-		Context("PMTU discovery", func() {
-			for _, gw := range suite.gateways {
-				gw := gw
-				It("returns ICMP Frag Needed from VIP on "+gw.name+" (1400 bytes > 1200 MTU)", func() {
-					// 1400 payload + 28 headers = 1428 > 1200 MTU.
-					// LB must return ICMP Frag Needed with VIP as source (not LB pod IP).
-					Expect(e2eutils.VerifyPMTU(gw.vip, 1400)).To(Succeed())
-				})
-			}
-		})
+		for _, gw := range suite.gateways {
+			It(fmt.Sprintf("[%s] should return ICMP Frag Needed from the VIP (1400 bytes > 1200 MTU)", gw.name), func() {
+				// 1400 payload + 28 headers = 1428 > 1200 MTU.
+				// LB must return ICMP Frag Needed with VIP as source (not LB pod IP).
+				Expect(e2eutils.VerifyPMTU(gw.vip, 1400)).To(Succeed())
+			})
+		}
 	})
 })

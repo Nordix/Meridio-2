@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -83,7 +82,13 @@ func verifyRobustHealthy(timeout, polling time.Duration) {
 	}
 }
 
-var _ = Describe("Robustness", Label("dual-stack"), Serial, Ordered, func() {
+var _ = Describe("Robustness", Label(labelSuiteRobustness, labelDualStack), Serial, Ordered, func() {
+	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+		Namespace:   robNamespace,
+		Gateways:    map[string][]string{robGatewayName: {"dg-ds"}},
+		TargetLabel: robTargetLabel,
+	})
+
 	BeforeEach(func() {
 		By("confirming baseline healthy state and traffic continuity before fault injection")
 		verifyRobustHealthy(30*time.Second, 2*time.Second)
@@ -95,8 +100,8 @@ var _ = Describe("Robustness", Label("dual-stack"), Serial, Ordered, func() {
 	// afterward. This test does not assert zero-disruption *during* the
 	// outage window itself (no traffic is generated concurrently with the
 	// restart) — only that nothing is left broken once the new Pod is Ready.
-	Context("Controller-manager", func() {
-		It("restarts cleanly, resumes reconciling, and the data path is healthy again afterward", func() {
+	Context("Recovery", func() {
+		It("[controller-manager] should restart cleanly, resume reconciling and leave the data path healthy", func() {
 			By("finding the controller-manager Pod")
 			controllerPod := e2eutils.GetPodName(robNamespace, robControllerLabel)
 			Expect(controllerPod).NotTo(BeEmpty(), "controller-manager Pod should exist")

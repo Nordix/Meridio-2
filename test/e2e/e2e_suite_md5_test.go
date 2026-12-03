@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -22,7 +21,6 @@ package e2e
 import (
 	"fmt"
 	"os/exec"
-	"time"
 
 	e2eutils "github.com/nordix/meridio-2/test/e2e/utils"
 	"github.com/nordix/meridio-2/test/utils"
@@ -40,6 +38,8 @@ var md5TestCases = []suiteTestCase{
 		namespace:      "e2e-md5",
 		targetApp:      "target-md5",
 		targetReplicas: 2,
+		lbReplicas:     2,
+		suiteLabel:     labelSuiteMD5,
 		gateways: []gwTestCase{
 			{name: "gw-md1", vip: "80.0.0.1", targets: 2, dgName: "dg-md1"},
 			{name: "gw-md2", vip: "80.0.0.2", targets: 2, dgName: "dg-md2"},
@@ -48,64 +48,37 @@ var md5TestCases = []suiteTestCase{
 }
 
 // Deprecated: this suite exercises the deprecated BGP MD5 (RFC2385) mechanism.
-var _ = Describe("E2E MD5 Test Suite", Label("ipv4"), func() {
-	SetDefaultEventuallyTimeout(5 * time.Minute)
-	SetDefaultEventuallyPollingInterval(2 * time.Second)
-
+// Each table entry becomes its own top-level tree, so the report reads
+// "<Suite> > <Phase> > <spec>" with no wrapper level.
+func init() {
 	for _, suite := range md5TestCases {
-		suite := suite
-		Describe(suite.name, Ordered, func() {
-			Context("Deployment for MD5", func() {
+		Describe(suite.name, Label(suite.suiteLabel, labelIPv4), Ordered, func() {
+			e2eutils.DumpDiagnosticsOnFailure(suite.diagnostics())
+
+			Context("Deployment", func() {
 				for _, gw := range suite.gateways {
-					gw := gw
-					It(fmt.Sprintf("should have %s Accepted", gw.name), func() {
-						Eventually(func(g Gomega) {
-							cmd := exec.Command("kubectl", "get", "gateway", gw.name, "-n", suite.namespace,
-								"-o", "jsonpath={.status.conditions[?(@.type=='Accepted')].status}")
-							out, err := utils.Run(cmd)
-							g.Expect(err).NotTo(HaveOccurred())
-							g.Expect(out).To(Equal("True"))
-						}).Should(Succeed())
+					It(fmt.Sprintf("[%s] should be Accepted", gw.name), func() {
+						e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Accepted")
 					})
 
-					It(fmt.Sprintf("should have %s Programmed", gw.name), func() {
-						Eventually(func(g Gomega) {
-							cmd := exec.Command("kubectl", "get", "gateway", gw.name, "-n", suite.namespace,
-								"-o", "jsonpath={.status.conditions[?(@.type=='Programmed')].status}")
-							out, err := utils.Run(cmd)
-							g.Expect(err).NotTo(HaveOccurred())
-							g.Expect(out).To(Equal("True"))
-						}).Should(Succeed())
+					It(fmt.Sprintf("[%s] should be Programmed", gw.name), func() {
+						e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Programmed")
 					})
 
-					It(fmt.Sprintf("should deploy LB Pod for %s", gw.name), func() {
-						Eventually(func(g Gomega) {
-							cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
-								"-l", fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", gw.name),
-								"-o", "jsonpath={.items[*].status.phase}")
-							out, err := utils.Run(cmd)
-							g.Expect(err).NotTo(HaveOccurred())
-							g.Expect(out).To(ContainSubstring("Running"))
-						}).Should(Succeed())
+					It(fmt.Sprintf("[%s] should deploy %s", gw.name, countOf(suite.lbPodCount(), "LB Pod")), func() {
+						e2eutils.ExpectLBPodsRunning(suite.namespace, gw.name, suite.lbPodCount())
 					})
 
-					It(fmt.Sprintf("should have %s LB Pod containers ready", gw.name), func() {
-						Eventually(func(g Gomega) {
-							cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
-								"-l", fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", gw.name),
-								"-o", "jsonpath={.items[*].status.containerStatuses[*].ready}")
-							out, err := utils.Run(cmd)
-							g.Expect(err).NotTo(HaveOccurred())
-							g.Expect(out).NotTo(ContainSubstring("false"), "all containers should be ready")
-						}).Should(Succeed())
+					It(fmt.Sprintf("[%s] should have all LB Pod containers ready", gw.name), func() {
+						e2eutils.ExpectLBPodContainersReady(suite.namespace, gw.name)
 					})
 				}
 			})
 
-			Context("BGP configuration ready with MD5 for Bird", func() {
+			Context("Authentication", func() {
 				for _, gw := range suite.gateways {
-					gw := gw
-					It(fmt.Sprintf("should have MD5 configured in BIRD for %s", gw.name), func() {
+					It(fmt.Sprintf("[%s] should have MD5 configured in BIRD", gw.name), func() {
+						By("reading the rendered bird.conf from the router container")
 						Eventually(func(g Gomega) {
 							cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
 								"-l", fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", gw.name),
@@ -122,7 +95,8 @@ var _ = Describe("E2E MD5 Test Suite", Label("ipv4"), func() {
 							g.Expect(out).To(ContainSubstring(`password "my-secure-md5-key-string";`))
 						}).Should(Succeed())
 					})
-					It(fmt.Sprintf("BGP is Up %s", gw.name), func() {
+					It(fmt.Sprintf("[%s] should have the BGP session Established", gw.name), func() {
+						By("reading the BGP session state from BIRD")
 						Eventually(func(g Gomega) {
 							cmd := exec.Command("kubectl", "get", "pods", "-n", suite.namespace,
 								"-l", fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", gw.name),
@@ -144,23 +118,19 @@ var _ = Describe("E2E MD5 Test Suite", Label("ipv4"), func() {
 				}
 			})
 
-			Context("Traffic flows through MD5 authenticated sessions", func() {
+			Context("Traffic", func() {
 				for _, gw := range suite.gateways {
-					gw := gw
-					It(fmt.Sprintf("should reach %s VIP via ping", gw.name), func() {
-						Eventually(func() error { return e2eutils.Ping(gw.vip) }).Should(Succeed())
+					It(fmt.Sprintf("[%s] should answer ICMP ping on the VIP", gw.name), func() {
+						e2eutils.ExpectVIPReachable(gw.vip)
 					})
 
-					It(fmt.Sprintf("should distribute %s TCP traffic across targets", gw.name), func() {
-						lastingConn, lostConn, err := e2eutils.SendTraffic(gw.vip, 5000, "tcp", 100)
-						Expect(err).NotTo(HaveOccurred())
-						Expect(lostConn).To(BeZero())
-						Expect(len(lastingConn)).To(Equal(gw.targets))
+					It(fmt.Sprintf("[%s] should distribute TCP traffic across targets", gw.name), func() {
+						e2eutils.ExpectTrafficDistributed(gw.vip, 5000, "tcp", 100, gw.targets)
 					})
 				}
 			})
 
-			Context("MD5 enforcement (negative test)", func() {
+			Context("Negative", func() {
 				It("should lose BGP session when Secret has wrong key", func() {
 					gw := suite.gateways[0]
 
@@ -213,4 +183,4 @@ var _ = Describe("E2E MD5 Test Suite", Label("ipv4"), func() {
 			})
 		})
 	}
-})
+}
