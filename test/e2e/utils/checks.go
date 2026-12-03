@@ -176,6 +176,11 @@ const vipReachableTimeout = 30 * time.Second
 // two inherited the suite-wide 5 minute budget, and one asserted a single ping
 // with no retry at all -- so the same check was anywhere from strict to
 // flaky depending on which file it lived in.
+//
+// The timeout is the only override; polling stays on the suite-wide 2s default,
+// which still gives fifteen attempts inside the window. This is the one helper
+// here that narrows the default budget, because it is also the only one whose
+// subject is expected to respond in well under a second.
 func ExpectVIPReachable(vip string) {
 	GinkgoHelper()
 	Eventually(func() error { return Ping(vip) }).
@@ -200,6 +205,11 @@ func ExpectTrafficDistributed(vip string, port int, protocol string, nconn, targ
 
 // runningPodNames returns the names of Pods matching the label selector that
 // are in phase Running.
+//
+// Deliberately not utils.GetPodNames: that one reports a failed kubectl as an
+// empty slice, which inside an Eventually is indistinguishable from "the Pods
+// are not up yet" and would report a broken cluster as a convergence timeout.
+// The assertion helpers here need the error itself.
 func runningPodNames(namespace, label string) ([]string, error) {
 	out, err := utils.Run(exec.Command("kubectl", "get", "pods", "-n", namespace,
 		"-l", label, "--field-selector=status.phase=Running",
