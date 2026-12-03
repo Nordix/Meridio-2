@@ -38,6 +38,7 @@ var md5TestCases = []suiteTestCase{
 		namespace:      "e2e-md5",
 		targetApp:      "target-md5",
 		targetReplicas: 2,
+		lbReplicas:     2,
 		suiteLabel:     labelSuiteMD5,
 		gateways: []gwTestCase{
 			{name: "gw-md1", vip: "80.0.0.1", targets: 2, dgName: "dg-md1"},
@@ -64,8 +65,8 @@ func init() {
 						e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Programmed")
 					})
 
-					It(fmt.Sprintf("[%s] should deploy an LB Pod", gw.name), func() {
-						e2eutils.ExpectLBPodsRunning(suite.namespace, gw.name)
+					It(fmt.Sprintf("[%s] should deploy %s", gw.name, countOf(suite.lbPodCount(), "LB Pod")), func() {
+						e2eutils.ExpectLBPodsRunning(suite.namespace, gw.name, suite.lbPodCount())
 					})
 
 					It(fmt.Sprintf("[%s] should have all LB Pod containers ready", gw.name), func() {

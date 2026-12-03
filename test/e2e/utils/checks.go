@@ -70,11 +70,16 @@ func ExpectGatewayAddresses(namespace, gateway string, vips ...string) {
 	}).Should(Succeed())
 }
 
-// ExpectLBPodsRunning asserts that the LB Pods backing the gateway reach phase
-// Running. Pass a replica count to additionally require exactly that many Pods;
-// without it the check only requires at least one, which is all the suites that
-// do not pin an LB replica count can assert.
-func ExpectLBPodsRunning(namespace, gateway string, replicas ...int) {
+// ExpectLBPodsRunning asserts that the gateway is backed by exactly replicas LB
+// Pods and that all of them reach phase Running.
+//
+// The count is required rather than optional. It used to be variadic, and every
+// caller but one omitted it, so the check degraded to "at least one Pod" for
+// nine suites that run two LB replicas -- a Deployment phase that passed with
+// half the data plane missing. Taking the count makes that impossible to
+// express: a suite whose manifests disagree with the number here fails loudly
+// instead of asserting less than it looks like it does.
+func ExpectLBPodsRunning(namespace, gateway string, replicas int) {
 	GinkgoHelper()
 	Eventually(func(g Gomega) {
 		out, err := utils.Run(exec.Command("kubectl", "get", "pods", "-n", namespace,
@@ -82,12 +87,8 @@ func ExpectLBPodsRunning(namespace, gateway string, replicas ...int) {
 			"-o", "jsonpath={.items[*].status.phase}"))
 		g.Expect(err).NotTo(HaveOccurred())
 		phases := strings.Fields(strings.TrimSpace(out))
-		if len(replicas) > 0 {
-			g.Expect(phases).To(HaveLen(replicas[0]),
-				"gateway %s should have %d LB Pods, got phases %v", gateway, replicas[0], phases)
-		} else {
-			g.Expect(phases).NotTo(BeEmpty(), "gateway %s should have an LB Pod", gateway)
-		}
+		g.Expect(phases).To(HaveLen(replicas),
+			"gateway %s should have %d LB Pods, got phases %v", gateway, replicas, phases)
 		for _, phase := range phases {
 			g.Expect(phase).To(Equal("Running"),
 				"all LB Pods for gateway %s should be Running, got %v", gateway, phases)

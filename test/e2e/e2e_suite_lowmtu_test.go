@@ -54,8 +54,8 @@ var _ = Describe(lowMTUTestCase.name, Label(lowMTUTestCase.suiteLabel, labelIPv4
 				e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Accepted")
 			})
 
-			It(fmt.Sprintf("[%s] should deploy an LB Pod", gw.name), func() {
-				e2eutils.ExpectLBPodsRunning(suite.namespace, gw.name)
+			It(fmt.Sprintf("[%s] should deploy %s", gw.name, countOf(suite.lbPodCount(), "LB Pod")), func() {
+				e2eutils.ExpectLBPodsRunning(suite.namespace, gw.name, suite.lbPodCount())
 			})
 		}
 	})

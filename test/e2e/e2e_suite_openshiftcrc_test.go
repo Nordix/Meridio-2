@@ -45,6 +45,7 @@ var openshiftCRCTestCase = suiteTestCase{
 	namespace:      "meridio-2",
 	targetApp:      "target-ocp",
 	targetReplicas: 2,
+	lbReplicas:     openshiftCRCLBReplicas,
 	gateways: []gwTestCase{
 		{name: "gw-ocp", vip: "100.0.0.1", targets: 2, dgName: "dg-ocp"},
 	},
@@ -64,8 +65,8 @@ var _ = Describe("OpenShift CRC", Label(labelSuiteOpenShiftCRC), Ordered, func()
 			e2eutils.ExpectGatewayCondition(suite.namespace, "gw-ocp", "Programmed")
 		})
 
-		It("should deploy LB Pods", func() {
-			e2eutils.ExpectLBPodsRunning(suite.namespace, "gw-ocp", openshiftCRCLBReplicas)
+		It(fmt.Sprintf("should deploy %s", countOf(suite.lbPodCount(), "LB Pod")), func() {
+			e2eutils.ExpectLBPodsRunning(suite.namespace, "gw-ocp", suite.lbPodCount())
 		})
 
 		It("should have all LB Pod containers ready", func() {

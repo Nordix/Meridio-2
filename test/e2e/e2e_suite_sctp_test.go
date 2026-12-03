@@ -18,6 +18,7 @@ var sctpTestCases = []suiteTestCase{
 		namespace:      "e2e-sctp-multihoming",
 		targetApp:      "sctp-target",
 		targetReplicas: 1,
+		lbReplicas:     2,
 		suiteLabel:     labelSuiteSCTPMultihoming,
 		familyLabel:    labelIPv4,
 		dir:            "sctp-multihoming",
