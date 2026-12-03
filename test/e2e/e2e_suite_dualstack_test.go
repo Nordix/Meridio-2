@@ -19,6 +19,7 @@ var dualStackTestCase = suiteTestCase{
 	namespace:      "e2e-dual-stack-simple",
 	targetApp:      "target-ds",
 	targetReplicas: 2,
+	lbReplicas:     2,
 	gateways: []gwTestCase{
 		{name: "gw-ds", vip: "40.0.0.1", targets: 2, dgName: "dg-ds"},
 	},
@@ -38,8 +39,8 @@ var _ = Describe("Dual Stack", Label(labelSuiteDualStackSimple, labelDualStack),
 			e2eutils.ExpectGatewayCondition(suite.namespace, "gw-ds", "Programmed")
 		})
 
-		It("should deploy LB Pods", func() {
-			e2eutils.ExpectLBPodsRunning(suite.namespace, "gw-ds")
+		It(fmt.Sprintf("should deploy %s", countOf(suite.lbPodCount(), "LB Pod")), func() {
+			e2eutils.ExpectLBPodsRunning(suite.namespace, "gw-ds", suite.lbPodCount())
 		})
 
 		It("should have all LB Pod containers ready", func() {

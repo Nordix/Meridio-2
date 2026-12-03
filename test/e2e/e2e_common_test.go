@@ -52,6 +52,16 @@ type suiteTestCase struct {
 	targetApp      string
 	targetReplicas int
 	gateways       []gwTestCase
+	// lbReplicas is the number of LB Pods each gateway runs, from
+	// GatewayConfiguration.spec.horizontalScaling.replicas in the suite's
+	// gateway.yaml. Zero means one, matching the operator's default when that
+	// field is unset, so only the suites that scale out have to say so.
+	//
+	// It exists because the Deployment phase has to assert an exact count: a
+	// "there is at least one LB Pod" check passes with half the data plane
+	// missing, which is how nine two-replica suites were asserting less than
+	// they appeared to.
+	lbReplicas int
 	// suiteLabel is the suite:<name> selector for this test case; see
 	// e2e_conventions_test.go. Table-driven files put it on the per-case
 	// container so each deployable topology stays independently selectable.
@@ -84,6 +94,15 @@ func (s suiteTestCase) diagnostics() e2eutils.DataPlaneDiagnostics {
 	}
 }
 
+// lbPodCount returns the number of LB Pods each gateway in this suite runs,
+// mapping the zero value to the operator's default of one.
+func (s suiteTestCase) lbPodCount() int {
+	if s.lbReplicas == 0 {
+		return 1
+	}
+	return s.lbReplicas
+}
+
 // defineDeploymentPhase adds the Deployment phase: the preliminary checks that
 // assert a topology converged, in dependency order. Shared so that the suites
 // which own a topology and the shared topologies that have no suite of their own
@@ -100,8 +119,8 @@ func defineDeploymentPhase(suite suiteTestCase) {
 				e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Programmed")
 			})
 
-			It(fmt.Sprintf("[%s] should deploy an LB Pod", gw.name), func() {
-				e2eutils.ExpectLBPodsRunning(suite.namespace, gw.name)
+			It(fmt.Sprintf("[%s] should deploy %s", gw.name, countOf(suite.lbPodCount(), "LB Pod")), func() {
+				e2eutils.ExpectLBPodsRunning(suite.namespace, gw.name, suite.lbPodCount())
 			})
 
 			It(fmt.Sprintf("[%s] should have all LB Pod containers ready", gw.name), func() {

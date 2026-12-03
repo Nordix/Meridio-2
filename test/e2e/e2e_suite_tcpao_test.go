@@ -35,6 +35,7 @@ var tcpaoTestCases = []suiteTestCase{
 		namespace:      "e2e-tcp-ao",
 		targetApp:      "target-tao",
 		targetReplicas: 2,
+		lbReplicas:     2,
 		suiteLabel:     labelSuiteTCPAO,
 		gateways: []gwTestCase{
 			{name: "gw-t1", vip: "60.0.0.1", targets: 2, dgName: "dg-t1"},
@@ -81,8 +82,8 @@ func init() {
 						e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Programmed")
 					})
 
-					It(fmt.Sprintf("[%s] should deploy an LB Pod", gw.name), func() {
-						e2eutils.ExpectLBPodsRunning(suite.namespace, gw.name)
+					It(fmt.Sprintf("[%s] should deploy %s", gw.name, countOf(suite.lbPodCount(), "LB Pod")), func() {
+						e2eutils.ExpectLBPodsRunning(suite.namespace, gw.name, suite.lbPodCount())
 					})
 
 					It(fmt.Sprintf("[%s] should have all LB Pod containers ready", gw.name), func() {

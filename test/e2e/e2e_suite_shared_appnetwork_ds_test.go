@@ -32,6 +32,7 @@ var sharedAppnetworkDSTestCase = suiteTestCase{
 	namespace:      "e2e-shared-appnetwork-ds",
 	targetApp:      "target-bds",
 	targetReplicas: 2,
+	lbReplicas:     2,
 	suiteLabel:     labelSuiteSharedAppnetworkDS,
 	familyLabel:    labelDualStack,
 	dir:            "shared-appnetwork-ds",
