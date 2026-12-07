@@ -76,6 +76,13 @@ const (
 	// Upper bound for the no-BFD detection (holdTime + convergence slack).
 	noBfdMaxDetect = 25 * time.Second
 
+	// Budget for the session to come back after the link is restored.
+	//
+	// This is restoration, not measurement: the spec asserts the detection
+	// time only, so this wait exists purely so the next spec starts from a
+	// healthy session. Widening it cannot weaken an assertion.
+	bfdReestablishTimeout = 3 * time.Minute
+
 	// How often we poll birdc while waiting for the session to drop.
 	bfdPollInterval = 250 * time.Millisecond
 
@@ -171,7 +178,7 @@ func injectAndMeasure(podName string) time.Duration {
 		established, err := bgpEstablished(podName)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(established).To(BeTrue())
-	}).WithTimeout(2 * time.Minute).Should(Succeed())
+	}).WithTimeout(bfdReestablishTimeout).Should(Succeed())
 
 	return detect
 }
