@@ -21,6 +21,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -140,6 +141,112 @@ func TestConfigure_RejectedConfigKeepsLastGoodFile(t *testing.T) {
 		t.Error("fixed config was not written")
 	}
 	assertNotExist(t, b.rejectedConfigFile())
+}
+
+// A config reverted to the last applied one takes the unchanged-config path;
+// the leftover of the rejection in between must still be removed.
+func TestConfigure_RevertAfterRejectionRemovesRejectedFile(t *testing.T) {
+	b := newTestBird(t, rejectMarked)
+	ctx := context.Background()
+
+	if err := b.Configure(ctx, nil, testRouter("good"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Configure(ctx, nil, testRouter("REJECT-ME"), nil); err == nil {
+		t.Fatal("expected rejection")
+	}
+	if _, err := os.Stat(b.rejectedConfigFile()); err != nil {
+		t.Fatalf("rejected config not kept: %v", err)
+	}
+	if err := b.Configure(ctx, nil, testRouter("good"), nil); err != nil {
+		t.Fatal(err)
+	}
+	assertNotExist(t, b.rejectedConfigFile())
+}
+
+// A stale file moved aside at startup must be removed even if the first
+// reconcile produces exactly the base config (no VIPs, no GatewayRouters).
+func TestConfigure_BaseConfigAfterStartupRecoveryRemovesRejectedFile(t *testing.T) {
+	b := newTestBird(t, rejectMarked)
+	ctx := context.Background()
+	if err := os.WriteFile(b.ConfigFile, []byte("REJECT-ME stale config\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.prepareConfigFileLocked(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Configure(ctx, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertNotExist(t, b.rejectedConfigFile())
+}
+
+// ruleSources returns the sorted source prefixes of the policy rules in table.
+func ruleSources(t *testing.T, b *Bird, table int) []string {
+	t.Helper()
+	nl, ok := b.nl.(*netlinkMock)
+	if !ok {
+		t.Fatalf("unexpected netlink type %T", b.nl)
+	}
+	var srcs []string
+	for _, r := range nl.rules {
+		if r.Table == table && r.Src != nil {
+			srcs = append(srcs, r.Src.String())
+		}
+	}
+	slices.Sort(srcs)
+	return srcs
+}
+
+// A rejected config must not change the policy routes, so the ip rules keep
+// matching what BIRD advertises until the input is fixed.
+func TestConfigure_RejectedConfigKeepsPolicyRoutes(t *testing.T) {
+	b := newTestBird(t, rejectMarked)
+	ctx := context.Background()
+
+	if err := b.Configure(ctx, []string{"20.0.0.1"}, testRouter("good"), nil); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"20.0.0.1/32"}
+	if got := ruleSources(t, b, b.TableID); !slices.Equal(got, want) {
+		t.Fatalf("rules after first config = %v, want %v", got, want)
+	}
+
+	// New VIP set with a config BIRD rejects: rules stay on the old set.
+	if err := b.Configure(ctx, []string{"20.0.0.2"}, testRouter("REJECT-ME"), nil); err == nil {
+		t.Fatal("expected rejection")
+	}
+	if got := ruleSources(t, b, b.TableID); !slices.Equal(got, want) {
+		t.Errorf("rules after rejection = %v, want unchanged %v", got, want)
+	}
+
+	// Fixed input: the rules follow the accepted config.
+	if err := b.Configure(ctx, []string{"20.0.0.2"}, testRouter("fixed"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ruleSources(t, b, b.TableID), []string{"20.0.0.2/32"}; !slices.Equal(got, want) {
+		t.Errorf("rules after fix = %v, want %v", got, want)
+	}
+}
+
+// The unchanged-config path still applies the policy routes, so rules
+// removed outside the router are repaired by the next reconcile.
+func TestConfigure_UnchangedConfigRepairsPolicyRoutes(t *testing.T) {
+	b := newTestBird(t, acceptConfig)
+	ctx := context.Background()
+	vips := []string{"20.0.0.1"}
+
+	if err := b.Configure(ctx, vips, testRouter("r"), nil); err != nil {
+		t.Fatal(err)
+	}
+	b.nl.(*netlinkMock).rules = nil // rules flushed behind the router's back
+
+	if err := b.Configure(ctx, vips, testRouter("r"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ruleSources(t, b, b.TableID), []string{"20.0.0.1/32"}; !slices.Equal(got, want) {
+		t.Errorf("rules after unchanged reconcile = %v, want %v", got, want)
+	}
 }
 
 func TestConfigure_CheckFailureIsNotARejection(t *testing.T) {

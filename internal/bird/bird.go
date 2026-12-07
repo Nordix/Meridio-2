@@ -236,13 +236,10 @@ func (b *Bird) Configure(ctx context.Context, vips []string, routers []*meridio2
 	defer b.mu.Unlock()
 	vips = vipsToCidr(vips)
 
-	// Install policy routes first to minimize misrouting window.
-	// Blackhole fallback ensures VIP traffic is dropped rather than
-	// leaked before BGP routes are available.
-	if err := setPolicyRoutes(b.nl, vips, b.TableID, b.RulePriority, b.ConfigErrors); err != nil {
-		return err
-	}
-
+	// Policy routes are changed only after BIRD has accepted the new config
+	// (`bird -p`), so a rejected config leaves both the ip rules and BIRD on
+	// the previous VIP set instead of letting them drift apart until the
+	// input is fixed. A generation error likewise changes nothing.
 	conf, err := b.generateConfig(vips, routers, auth)
 	if err != nil {
 		return err
@@ -251,19 +248,35 @@ func (b *Bird) Configure(ctx context.Context, vips []string, routers []*meridio2
 	// Skip file write and BIRD reload if config is unchanged.
 	// Relies on generateConfig producing deterministic output (sorted VIPs and routers).
 	if conf == b.lastConfig {
+		// Still (re)apply the policy routes: this repairs rules removed
+		// behind our back and installs the blackhole routes on the first
+		// reconcile when it matches the startup base config.
+		if err := setPolicyRoutes(b.nl, vips, b.TableID, b.RulePriority, b.ConfigErrors); err != nil {
+			return err
+		}
+		b.removeRejectedConfigLocked()
 		return nil
 	}
 
 	// The file is replaced only if `bird -p` accepts the new config, so the
-	// file on disk always parses (also after a container restart).
+	// file on disk always parses (also after a container restart). A rejected
+	// config returns here, before any netlink change.
 	if err := b.writeConfigLocked(ctx, conf); err != nil {
 		return err
 	}
 
-	// From here on bird.conf holds conf. If the reload below fails, the
-	// running BIRD and lastConfig keep the previous config and the next
-	// reconcile retries the reload. A container restart in between starts
-	// BIRD on conf, which `bird -p` has accepted.
+	// Install policy routes before the reload to minimize the misrouting
+	// window. Blackhole fallback ensures VIP traffic is dropped rather than
+	// leaked before BGP routes are available. BIRD reads bird.conf only on
+	// reload or restart, so installing the routes after the rename is fine.
+	if err := setPolicyRoutes(b.nl, vips, b.TableID, b.RulePriority, b.ConfigErrors); err != nil {
+		return err
+	}
+
+	// From here on bird.conf holds conf. If the route setup above or the
+	// reload below fails, the running BIRD and lastConfig keep the previous
+	// config and the next reconcile retries both. A container restart in
+	// between starts BIRD on conf, which `bird -p` has accepted.
 	if b.running {
 		// A cancellation-induced failure is tolerated: the caller's context going away is not a
 		// configuration problem, and the next reconcile retries.
@@ -275,13 +288,21 @@ func (b *Bird) Configure(ctx context.Context, vips []string, routers []*meridio2
 	// Update lastConfig only after successful write and reload.
 	// If either fails, the next reconcile must retry.
 	b.lastConfig = conf
+	b.removeRejectedConfigLocked()
 
-	// The input that produced a rejected configuration has been fixed:
-	// drop the leftover, which may contain resolved keys.
+	return nil
+}
+
+// removeRejectedConfigLocked drops a leftover rejected config, which may
+// contain resolved keys. Called once the applied config (lastConfig) is known
+// to be accepted, both when it changed and when it was unchanged (e.g. the
+// input was reverted after a rejection). A failed removal is logged only.
+//
+// Must be called with b.mu held.
+func (b *Bird) removeRejectedConfigLocked() {
 	if err := os.Remove(b.rejectedConfigFile()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		configLog.Error(err, "Failed to remove rejected BIRD config", "rejectedConfig", b.rejectedConfigFile())
 	}
-	return nil
 }
 
 func (b *Bird) generateConfig(vips []string, routers []*meridio2v1alpha1.GatewayRouter, auth map[string]ResolvedAuth) (string, error) {
