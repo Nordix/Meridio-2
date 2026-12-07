@@ -176,13 +176,13 @@ var _ = Describe("Pod Cache Label", Label(labelSuitePodCacheLabel, labelIPv4), O
 		})
 
 		It("should distribute TCP traffic only to the labeled target", func() {
-			lastingConn, lostConn, err := e2eutils.SendTraffic(vip, 5000, "tcp", 50)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(lastingConn).To(HaveLen(1),
-				"traffic should reach exactly 1 target (labeled only), got: %v", lastingConn)
-			Expect(lastingConn).To(HaveKey(labeledPodName),
-				"traffic should only reach the labeled Pod %q, got: %v", labeledPodName, lastingConn)
+			Expect(e2eutils.VerifyTraffic(e2eutils.TrafficExpectation{
+				VIP:           vip,
+				Protocol:      "tcp",
+				Port:          5000,
+				Connections:   50,
+				ExpectedHosts: []string{labeledPodName},
+			})).To(Succeed())
 		})
 
 	})
