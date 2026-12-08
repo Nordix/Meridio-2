@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -24,6 +23,8 @@ import (
 	"os/exec"
 	"strings"
 
+	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck // Ginkgo DSL is idiomatic in test helpers
+
 	"github.com/nordix/meridio-2/test/utils"
 )
 
@@ -38,10 +39,15 @@ import (
 //
 // For each gateway it dumps, per DistributionGroup shm, the nfqlb Maglev table
 // (`nfqlb show --shm=<dg>`), which reveals how many of the expected endpoints
-// are actually programmed into the data plane. It also dumps the ENC Ready
+// are actually programmed into the data plane, plus the router container's full
+// BGP/BFD state (`birdc show protocols all`). It also dumps the ENC Ready
 // state for the target selector and the pod->node placement, so control-plane
 // "Ready" can be compared against data-plane "programmed/routable" — the exact
 // distinction between a slow-but-correct convergence and a genuine black hole.
+//
+// The BGP dump covers the other half: traffic cannot be distributed if the
+// session carrying the VIP route is not Established, and the session state is
+// invisible from the nfqlb table alone.
 type DataPlaneDiagnostics struct {
 	Namespace string
 	// Gateways maps a gateway name to the DistributionGroup shm names backing it
@@ -49,6 +55,24 @@ type DataPlaneDiagnostics struct {
 	Gateways map[string][]string
 	// TargetLabel selects the target endpoint pods, e.g. "app=target-bds".
 	TargetLabel string
+}
+
+// DumpDiagnosticsOnFailure registers an AfterEach that prints the data-plane
+// diagnostics when a spec in the enclosing container fails.
+//
+// Call it once per suite, next to the suite's other setup. Every suite used to
+// need the same nine-line AfterEach with its own CurrentSpecReport().Failed()
+// guard, so only two of them had it at all -- which meant an intermittent
+// traffic failure in any other suite left nothing behind to diagnose it with.
+//
+// The dump is read-only and runs only after a failure, so passing runs are
+// unaffected.
+func DumpDiagnosticsOnFailure(d DataPlaneDiagnostics) {
+	AfterEach(func() {
+		if CurrentSpecReport().Failed() {
+			GinkgoWriter.Print(d.Collect())
+		}
+	})
 }
 
 // Collect gathers the diagnostics and returns them as a formatted, log-friendly
@@ -61,12 +85,12 @@ func (d DataPlaneDiagnostics) Collect() string {
 	// ENC Ready state for the targets: how many endpoints the control plane
 	// currently considers Ready.
 	fmt.Fprintf(&b, "\n--- ENC Ready state for %q ---\n", d.TargetLabel)
-	b.WriteString(run("kubectl", "get", "enc", "-n", d.Namespace,
+	b.WriteString(kubectl("get", "enc", "-n", d.Namespace,
 		"-o", "custom-columns=ENC:.metadata.name,READY:.status.conditions[?(@.type=='Ready')].status"))
 
 	// Target pod placement, so eviction/reschedule and per-node spread is visible.
 	fmt.Fprintf(&b, "\n--- target pods (%s) ---\n", d.TargetLabel)
-	b.WriteString(run("kubectl", "get", "pods", "-n", d.Namespace, "-l", d.TargetLabel,
+	b.WriteString(kubectl("get", "pods", "-n", d.Namespace, "-l", d.TargetLabel,
 		"-o", "wide"))
 
 	// nfqlb Maglev table per gateway/DG: how many endpoints are actually
@@ -77,23 +101,34 @@ func (d DataPlaneDiagnostics) Collect() string {
 		for _, pod := range lbPods {
 			for _, shm := range shms {
 				fmt.Fprintf(&b, "\n[%s] nfqlb show --shm=%s:\n", pod, shm)
-				b.WriteString(run("kubectl", "exec", "-n", d.Namespace, pod,
+				b.WriteString(kubectl("exec", "-n", d.Namespace, pod,
 					"-c", "loadbalancer", "--", "nfqlb", "show", "--shm="+shm))
 			}
+			// BGP/BFD state from the router container. Without this a session
+			// that fails to reach Established leaves only the assertion's own
+			// "expected true, got false" behind, with no indication of which
+			// neighbour, which state, or why.
+			fmt.Fprintf(&b, "\n[%s] birdc show protocols all:\n", pod)
+			b.WriteString(kubectl("exec", "-n", d.Namespace, pod,
+				"-c", "router", "--", "birdc", "-s", birdSocketPath,
+				"show", "protocols", "all"))
 		}
 	}
 	fmt.Fprintf(&b, "\n===== end data-plane diagnostics =====\n")
 	return b.String()
 }
 
-// run executes a kubectl (or other) command and returns its combined output,
-// or an inline "<error: ...>" marker on failure. Never panics; suitable for
-// best-effort diagnostics gathering.
-func run(name string, args ...string) string {
-	out, err := utils.Run(exec.Command(name, args...))
+// kubectl runs a kubectl command and returns its combined output, or an inline
+// "<error: ...>" marker on failure. Never panics; suitable for best-effort
+// diagnostics gathering.
+//
+// The marker carries only the error: utils.Run already names the command, its
+// exit status and its output, so prefixing the command again here (and
+// appending the raw output) printed all three twice.
+func kubectl(args ...string) string {
+	out, err := utils.Run(exec.Command("kubectl", args...))
 	if err != nil {
-		return fmt.Sprintf("<error running %s %s: %v>\n%s\n",
-			name, strings.Join(args, " "), err, out)
+		return fmt.Sprintf("<error: %v>\n", err)
 	}
 	if strings.TrimSpace(out) == "" {
 		return "<no output>\n"

@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 package utils
 
@@ -25,6 +24,12 @@ import (
 // cluster (e.g., the OpenShift CRC suite).
 const E2EVPNGatewayExecEnv = "E2E_VPN_GATEWAY_EXEC"
 
+// ping binaries available in the VPN gateway image; IPv6 needs ping6.
+const (
+	pingIPv4Cmd = "ping"
+	pingIPv6Cmd = "ping6"
+)
+
 // vpnGatewayExecPrefix returns the shell command prefix used to run a command
 // against the VPN gateway (Docker container or in-cluster Pod), honoring
 // E2EVPNGatewayExecEnv when set.
@@ -38,22 +43,9 @@ func vpnGatewayExecPrefix() string {
 // sendTrafficTimeout is the ctraffic run/measurement window used by
 // SendTraffic. ctraffic (v1.10.x) opens -nconn connections and measures for
 // this whole duration; connections still in a failed/retrying state at the
-// cutoff are reported as FailedConnects ("lost").
-//
-// It was 10s, which proved too tight under CI load: establishing a burst of
-// fresh connections across many backends on the IPv6 data path (LB -> Maglev
-// -> SBR next-hop, plus IPv6 neighbor discovery for freshly programmed routes)
-// does not always settle within 10s on a loaded runner. ctraffic's built-in
-// reconnect/-retries logic would eventually succeed, but the window closed
-// first, freezing transient in-flight retries as permanent "lost" — an
-// intermittent, IPv6-leaning false failure of the zero-loss assertion.
-//
-// A longer window gives the built-in reconnect/retry the time it needs to
-// converge on a correct-but-slow data path, WITHOUT weakening correctness: the
-// assertion callers make is still lost == 0. It only stops miscounting slow
-// successful connects as loss. A genuinely black-holed connection stays failed
-// for the whole (longer) window and is still reported.
-const sendTrafficTimeout = 30 * time.Second
+// cutoff are reported as FailedConnects ("lost"). The window is therefore also
+// the floor on how long every traffic assertion takes.
+const sendTrafficTimeout = 10 * time.Second
 
 // SendTraffic sends traffic from the VPN gateway container to the given VIP:port.
 // Returns a map of target hostname → connection count, and the number of lost connections.
@@ -167,9 +159,9 @@ func extractJSONObject(b []byte) []byte {
 
 // Ping sends ICMP echo from the VPN gateway to the given VIP.
 func Ping(vip string) error {
-	pingCmd := "ping"
+	pingCmd := pingIPv4Cmd
 	if strings.Contains(vip, ":") {
-		pingCmd = "ping6"
+		pingCmd = pingIPv6Cmd
 	}
 	cmdStr := fmt.Sprintf("%s %s -c 3 -W 2 %s", vpnGatewayExecPrefix(), pingCmd, vip)
 	cmd := exec.Command("/bin/sh", "-c", cmdStr)
@@ -401,15 +393,13 @@ func RunNetPerfMeterClient(cfg NetPerfMeterConfig) (*NetPerfMeterResult, error) 
 	}
 
 	result := &NetPerfMeterResult{RawOutput: string(out)}
-	if parseErr := parseNetPerfMeterOutput(result); parseErr != nil {
-		return result, fmt.Errorf("failed to parse output: %w", parseErr)
-	}
+	parseNetPerfMeterOutput(result)
 
 	return result, nil
 }
 
 // parseNetPerfMeterOutput extracts key metrics from NetPerfMeter output.
-func parseNetPerfMeterOutput(result *NetPerfMeterResult) error {
+func parseNetPerfMeterOutput(result *NetPerfMeterResult) {
 	lines := strings.Split(result.RawOutput, "\n")
 
 	// Parse "Bytes: X B" (may have trailing content like "-> Y B/s")
@@ -468,8 +458,6 @@ func parseNetPerfMeterOutput(result *NetPerfMeterResult) error {
 			}
 		}
 	}
-
-	return nil
 }
 
 // CheckSCTPAssociation checks if an SCTP association exists on vpn-gateway for the given port and local addresses.
@@ -625,7 +613,7 @@ func VPNGatewayRouteNextHops(prefix string) ([]string, error) {
 		return nil, nil
 	}
 	var nextHops []string
-	for _, line := range strings.Split(block, "\n") {
+	for line := range strings.SplitSeq(block, "\n") {
 		line = strings.TrimSpace(line)
 		// Next-hop lines look like: "via 169.254.10.1 on vlan1"
 		if !strings.HasPrefix(line, "via ") {
@@ -651,7 +639,7 @@ func VPNGatewayRouteNextHops(prefix string) ([]string, error) {
 func exactPrefixBlock(out, prefix string) (string, bool) {
 	var block []string
 	capturing := false
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		// A new route entry starts on a non-indented line whose first field is
 		// a network prefix (contains "/"). Continuation paths for the same
 		// prefix start with whitespace (empty network column) and must not

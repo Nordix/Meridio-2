@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 package utils
 
@@ -90,7 +89,7 @@ func TestExactPrefixBlock_Absent(t *testing.T) {
 func TestParseVPNGatewayRouteNextHops(t *testing.T) {
 	block, _ := exactPrefixBlock(showRoutePresentVIP, "10.0.0.1/32")
 	var nextHops []string
-	for _, line := range strings.Split(block, "\n") {
+	for line := range strings.SplitSeq(block, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "via ") {
 			continue

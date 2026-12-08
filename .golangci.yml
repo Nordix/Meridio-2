@@ -1,6 +1,11 @@
 version: "2"
 run:
   allow-parallel-runners: true
+  # The e2e suites are all behind //go:build e2e. Without this they are invisible
+  # to every linter here — including ginkgolinter, which exists specifically to
+  # catch Ginkgo/Gomega mistakes.
+  build-tags:
+    - e2e
 linters:
   default: none
   enable:
@@ -47,6 +52,14 @@ linters:
           - dupl
           - lll
         path: internal/*
+      # The test trees are built from repetitive kubectl/Eventually blocks, long
+      # one-line assertion messages and captured command output used as
+      # fixtures; dupl and lll fire constantly on them without pointing at
+      # anything worth changing. Same exemption as internal/*.
+      - linters:
+          - dupl
+          - lll
+        path: test/*
     paths:
       - third_party$
       - builtin$
