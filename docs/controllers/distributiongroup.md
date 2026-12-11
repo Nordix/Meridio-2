@@ -398,6 +398,11 @@ GatewayConfiguration:
 - Log warning and skip that CIDR
 - Continue processing other valid CIDRs
 
+### Watch Mapper List Failure
+- A failed cache List in a watch mapper (Pod → DG, Gateway/GatewayConfiguration → DG) drops the event; mappers cannot return errors, so there is no requeue
+- Logged at `Error`
+- The DG catches up on the next event that reaches it, or the informer resync (default 10h)
+
 ### Pod Without Secondary IP
 - Skip Pod (not included in LoadBalancerEndpointSlices)
 - Common during Pod startup or network attachment failures

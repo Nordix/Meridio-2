@@ -204,6 +204,8 @@ func (r *RouterReconciler) secretEnqueue(ctx context.Context, obj client.Object)
 	secret := obj
 	list := &meridio2v1alpha1.GatewayRouterList{}
 	if err := r.List(ctx, list, client.InNamespace(secret.GetNamespace())); err != nil {
+		logf.FromContext(ctx).Error(err, "Failed to list GatewayRouters for Secret, enqueuing nothing",
+			"secret", client.ObjectKeyFromObject(secret))
 		return nil
 	}
 	for i := range list.Items {

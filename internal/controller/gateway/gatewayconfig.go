@@ -22,6 +22,7 @@ import (
 	meridio2v1alpha1 "github.com/nordix/meridio-2/api/v1alpha1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
@@ -36,6 +37,8 @@ func (r *GatewayReconciler) mapGatewayConfigToGateway(ctx context.Context, obj c
 	var gwList gatewayv1.GatewayList
 	listOpts := []client.ListOption{client.InNamespace(gwConfig.Namespace)}
 	if err := r.List(ctx, &gwList, listOpts...); err != nil {
+		logf.FromContext(ctx).Error(err, "Failed to list Gateways for GatewayConfiguration, enqueuing nothing",
+			"gatewayConfig", client.ObjectKeyFromObject(gwConfig))
 		return nil
 	}
 

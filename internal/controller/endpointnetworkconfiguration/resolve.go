@@ -196,6 +196,8 @@ func (r *Reconciler) listMatchingDGs(ctx context.Context, pod *corev1.Pod) ([]me
 		}
 		selector, err := metav1.LabelSelectorAsSelector(dg.Spec.Selector)
 		if err != nil {
+			logf.FromContext(ctx).V(1).Info("Skipping DistributionGroup with invalid selector",
+				"distGroup", dg.Name, "error", err)
 			continue
 		}
 		if selector.Matches(labels.Set(pod.Labels)) {
