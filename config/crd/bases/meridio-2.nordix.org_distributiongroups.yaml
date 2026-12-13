@@ -177,6 +177,51 @@ spec:
                     type: object
                 type: object
                 x-kubernetes-map-type: atomic
+              trafficEligibility:
+                description: |-
+                  TrafficEligibility selects which endpoints are eligible to receive
+                  traffic. When omitted, only endpoints that are serving and not
+                  terminating are eligible. When set, an endpoint is eligible if it
+                  satisfies at least one item in matches.
+                properties:
+                  matches:
+                    description: |-
+                      Matches lists alternative sets of criteria. An endpoint is eligible if it
+                      satisfies at least one item; within an item, every criterion that is set
+                      must be met. The order of items has no meaning. An item with no criteria
+                      is satisfied by every endpoint, so matches: [{}] makes every endpoint
+                      eligible.
+                    items:
+                      description: |-
+                        EndpointMatch is one set of criteria. An endpoint satisfies it if it meets
+                        every criterion that is set.
+                      properties:
+                        conditions:
+                          description: |-
+                            Conditions matches the endpoint's conditions in the
+                            LoadBalancerEndpointSlice. When omitted, no condition is considered;
+                            when present, at least one condition must be set.
+                          minProperties: 1
+                          properties:
+                            serving:
+                              description: |-
+                                Serving, when set, requires the endpoint's Serving condition to equal
+                                this value.
+                              type: boolean
+                            terminating:
+                              description: |-
+                                Terminating, when set, requires the endpoint's Terminating condition to
+                                equal this value.
+                              type: boolean
+                          type: object
+                      type: object
+                    maxItems: 8
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                required:
+                - matches
+                type: object
               type:
                 default: Maglev
                 description: |-
