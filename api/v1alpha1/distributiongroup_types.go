@@ -73,6 +73,49 @@ type MaglevConfig struct {
 	MaxEndpoints int32 `json:"maxEndpoints"`
 }
 
+// TrafficEligibility selects which endpoints are eligible to receive traffic.
+// Every criterion is evaluated only against the endpoint as published in its
+// LoadBalancerEndpointSlice.
+type TrafficEligibility struct {
+	// Matches lists alternative sets of criteria. An endpoint is eligible if it
+	// satisfies at least one item; within an item, every criterion that is set
+	// must be met. The order of items has no meaning. An item with no criteria
+	// is satisfied by every endpoint, so matches: [{}] makes every endpoint
+	// eligible.
+	// +required
+	// +listType=atomic
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=8
+	Matches []EndpointMatch `json:"matches"`
+}
+
+// EndpointMatch is one set of criteria. An endpoint satisfies it if it meets
+// every criterion that is set.
+type EndpointMatch struct {
+	// Conditions matches the endpoint's conditions in the
+	// LoadBalancerEndpointSlice. When omitted, no condition is considered;
+	// when present, at least one condition must be set.
+	// +optional
+	Conditions *EndpointConditionMatch `json:"conditions,omitempty"`
+}
+
+// EndpointConditionMatch matches a LoadBalancerEndpoint's conditions. Each
+// field corresponds to the endpoint condition of the same name: when set, the
+// condition must equal the given value; when unset, the condition is not
+// considered. At least one condition must be set.
+// +kubebuilder:validation:MinProperties=1
+type EndpointConditionMatch struct {
+	// Serving, when set, requires the endpoint's Serving condition to equal
+	// this value.
+	// +optional
+	Serving *bool `json:"serving,omitempty"`
+
+	// Terminating, when set, requires the endpoint's Terminating condition to
+	// equal this value.
+	// +optional
+	Terminating *bool `json:"terminating,omitempty"`
+}
+
 // DistributionGroupSpec defines the desired state of DistributionGroup.
 type DistributionGroupSpec struct {
 	// Selector restricts connectivity to endpoints that match these labels.
@@ -99,6 +142,13 @@ type DistributionGroupSpec struct {
 	// conditional defaults.
 	// +optional
 	Maglev *MaglevConfig `json:"maglev,omitempty"`
+
+	// TrafficEligibility selects which endpoints are eligible to receive
+	// traffic. When omitted, only endpoints that are serving and not
+	// terminating are eligible. When set, an endpoint is eligible if it
+	// satisfies at least one item in matches.
+	// +optional
+	TrafficEligibility *TrafficEligibility `json:"trafficEligibility,omitempty"`
 
 	// ParentRefs binds this group to specific Gateways for network context.
 	// This provides the secondary network identity for the endpoints.
