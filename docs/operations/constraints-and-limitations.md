@@ -34,6 +34,10 @@ All other spec fields (`parentRefs`, `backendRefs`, `priority`, `protocols`, `so
 
 A writer cannot remove another manager's entries by applying, even with `force`. That requires an Update or a patch.
 
+### Traffic admission relies on the application Pod's readiness *(architectural constraint)*
+
+By default a DistributionGroup endpoint receives traffic once its Pod is Ready (`PodReady`) and not terminating. Whether the network sidecar has applied the VIPs is not part of admission. Application Pods should therefore have a readinessProbe that reflects their ability to serve, including the VIPs where the application binds to them explicitly. Without a readinessProbe the Pod is Ready as soon as its containers start, and traffic can arrive before the application listens or before the VIPs exist. `DistributionGroup.spec.trafficEligibility` criteria that do not require `serving: true` remove this signal in the same way (see [Traffic Eligibility](../controllers/distributiongroup.md#traffic-eligibility)).
+
 ## Gateway Controller
 
 ### In-place Pod vertical scaling not implemented

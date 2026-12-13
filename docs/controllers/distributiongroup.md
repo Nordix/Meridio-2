@@ -42,6 +42,7 @@ The DistributionGroup controller manages LoadBalancerEndpointSlices for endpoint
 DistributionGroup
 ├── spec.selector → Pods (label matching)
 ├── spec.parentRefs → Gateway (direct reference)
+├── spec.trafficEligibility → which endpoints receive traffic (evaluated by the LB)
 └── (indirect) ← L34Route.backendRefs → DistributionGroup
 
 Gateway
@@ -207,7 +208,7 @@ configuration change.
 **Endpoint conditions:**
 - `serving`: the Pod's `PodReady` condition is `True`. Set regardless of termination.
 - `terminating`: the Pod has a `DeletionTimestamp`.
-- Readiness is not stored; a consumer derives it as `serving && !terminating`.
+- Readiness is not stored. By default the LB uses `serving && !terminating`; `spec.trafficEligibility` changes this per DistributionGroup (see [Traffic Eligibility](#traffic-eligibility)).
 - Because `serving` is independent of termination, a terminating Pod whose probe still passes is represented as `serving=true, terminating=true` — the producer records the state; consumers decide whether such an endpoint receives traffic.
 
 ### 10. Reconcile LoadBalancerEndpointSlices
@@ -383,6 +384,54 @@ GatewayConfiguration:
   - Pod no longer matches DG selector
   - Pod loses all its secondary network IPs
 - New Pods receive IDs deterministically (CreationTimestamp order, oldest first)
+
+## Traffic Eligibility
+
+`spec.trafficEligibility` selects which endpoints of a DistributionGroup receive traffic. The LB controller evaluates it against each endpoint's `conditions` in the LoadBalancerEndpointSlices. The DistributionGroup controller does not use it: it publishes every endpoint with its conditions, whatever the setting.
+
+### Semantics
+
+`trafficEligibility.matches` is a list of match items. Each item is one set of criteria; today its only criterion is `conditions`, which can set `serving` and `terminating`. An endpoint satisfies an item when every condition set in the item equals the endpoint's condition of the same name. A condition left unset is not considered, so an item with no criteria, `{}`, is satisfied by every endpoint.
+
+| Configuration | Eligible endpoints |
+|---------------|--------------------|
+| `trafficEligibility` omitted | Default rule: `serving` is `true` and `terminating` is `false` |
+| `trafficEligibility.matches` set | Endpoints that satisfy at least one item in `matches` |
+
+`matches` is required when `trafficEligibility` is set and holds 1 to 8 items. `conditions`, when present, must set at least one condition. The order of items has no meaning.
+
+### Examples
+
+| Eligible endpoints | Configuration |
+|--------------------|---------------|
+| Serving and not terminating (default) | omit `trafficEligibility` |
+| Serving, whether or not terminating | `matches: [{conditions: {serving: true}}]` |
+| Serving, plus terminating ones that are no longer serving | `matches: [{conditions: {serving: true}}, {conditions: {terminating: true}}]` |
+| Every endpoint | `matches: [{}]` |
+
+```yaml
+spec:
+  trafficEligibility:
+    matches:
+    - conditions:
+        serving: true
+```
+
+### Terminating endpoints
+
+With Maglev, removing a target can change hash assignments for targets that did not change. The LB is stateless (no connection tracking), so this can affect existing connections to other endpoints. Keeping a terminating endpoint eligible avoids that change while the Pod terminates, and connections that hash to the terminating Pod can complete. The endpoint is removed once the Pod is gone. This benefit is specific to Maglev; which setting fits depends on the traffic the DistributionGroup handles.
+
+`serving` is the Pod's `PodReady` condition, which requires every container in the Pod to be ready. It turns `false` while the Pod is still terminating if any container exits on SIGTERM, or if the application deliberately fails its readiness probe on shutdown. The network-sidecar is a regular container and exits shortly after it receives SIGTERM, so with `matches: [{conditions: {serving: true}}]` a terminating Pod becomes ineligible soon after termination starts. To keep terminating endpoints regardless of readiness, use `matches: [{conditions: {serving: true}}, {conditions: {terminating: true}}]`.
+
+### Endpoints that are not serving
+
+Criteria that do not require `serving: true` (for example `matches: [{}]`, or `terminating: true` on its own) remove the Pod's readiness as the admission signal. A Running Pod with a secondary IP and an identifier then receives traffic during startup too, before the application listens or the network-sidecar has applied the VIPs; such packets are most likely dropped. This is the same as running the application without a readinessProbe.
+
+The LB creates the `lb-ready-<dg>` readiness file while at least one eligible target is activated, and the router advertises the VIPs only while such a file exists. With these criteria, VIPs stay advertised even if no Pod passes its readiness probe.
+
+### Changes
+
+`trafficEligibility` is mutable. A change takes effect at the LB controller's next reconcile of the DistributionGroup, and like any change in endpoint eligibility it can change Maglev hash assignments.
 
 ## Edge Cases
 

@@ -32,7 +32,9 @@ import (
 //   - Serving:     the Pod's Ready condition is True, regardless of termination
 //   - Terminating: the Pod has a deletion timestamp
 //
-// Readiness is not stored; a consumer derives it as Serving && !Terminating.
+// Readiness is not stored. By default the LB admits an endpoint that is Serving
+// and not Terminating; DistributionGroup.spec.trafficEligibility can change
+// that.
 // Keeping Serving independent of termination lets a terminating Pod that still
 // passes its probe be represented as able to serve; whether it receives traffic
 // is the consumer's decision.

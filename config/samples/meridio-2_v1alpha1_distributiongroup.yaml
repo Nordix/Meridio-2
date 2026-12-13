@@ -15,5 +15,12 @@ spec:
         values: [ "draining", "maintenance" ]
   maglev:
     maxEndpoints: 102
+  # trafficEligibility selects which endpoints receive traffic. Omit it to keep
+  # the default (serving and not terminating). This example admits serving
+  # endpoints whether or not they are terminating:
+  # trafficEligibility:
+  #   matches:
+  #   - conditions:
+  #       serving: true
   parentRefs:
     - name: sllb-sample
