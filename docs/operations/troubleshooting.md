@@ -476,6 +476,24 @@ The shared-memory instance name is the DistributionGroup name (passed as `--shm`
 - `Lookup` shows the Maglev hash table entries (target indices)
 - `Active` lists active targets as `fwmark(index)` — each fwmark maps to a policy routing rule that forwards traffic to the target Pod IP. Different DGs use different fwmark ranges (e.g., 5000+ vs 6024+) based on their DG ID offset
 
+### Endpoint not programmed as an NFQLB target
+
+If an endpoint is in the LoadBalancerEndpointSlice but its identifier is missing from `Active`, check whether it is eligible for traffic. The LB logs a summary at the end of each successful target reconcile:
+
+```bash
+kubectl logs -n <ns> <sllbr-pod> -c loadbalancer | grep 'Reconciled targets'
+```
+
+The line reports `count` (activated targets), `ineligible` (endpoints filtered out) and `eligibilityRule`: `default` when the DistributionGroup has no `trafficEligibility`, otherwise `trafficEligibility`, in which case the applied criteria are logged under the `trafficEligibility` key. Compare the endpoint's conditions with the DistributionGroup's criteria:
+
+```bash
+kubectl get lbeslice -n <ns> -l meridio-2.nordix.org/distribution-group=<dg-name> \
+  -o jsonpath='{range .items[*].spec.endpoints[*]}{.target.name}{" id="}{.identifier}{" serving="}{.conditions.serving}{" terminating="}{.conditions.terminating}{"\n"}{end}'
+kubectl get distributiongroup -n <ns> <dg-name> -o jsonpath='{.spec.trafficEligibility}'
+```
+
+An empty output for `trafficEligibility` means the default rule applies (`serving` true and `terminating` false). The semantics of `trafficEligibility` are described in [Traffic Eligibility](../controllers/distributiongroup.md#traffic-eligibility). An eligible endpoint without an `identifier` is not programmed either.
+
 ### Check NFQLB flows
 
 ```bash
@@ -686,7 +704,7 @@ Each LoadBalancerEndpointSlice has:
 Dual-stack endpoints are co-located in a single entry (no per-family split). Each endpoint should have:
 - `spec.endpoints[].target` — Pod name and UID
 - `spec.endpoints[].addresses` — list of IPs with family annotation (e.g., `[{ip: "10.0.0.5", family: "IPv4"}, {ip: "fd00::5", family: "IPv6"}]`)
-- `spec.endpoints[].conditions.serving` / `spec.endpoints[].conditions.terminating` — the endpoint's state (the Pod's readiness, and whether it is being deleted). An endpoint is ready when `serving` is `true` and `terminating` is `false`.
+- `spec.endpoints[].conditions.serving` / `spec.endpoints[].conditions.terminating` — the endpoint's state (the Pod's readiness, and whether it is being deleted). Whether the LB programs the endpoint depends on the DistributionGroup's `trafficEligibility` (default: `serving` is `true` and `terminating` is `false`).
 - `spec.endpoints[].identifier` — Maglev slot index (e.g., `5`). This is the identifier used by the LB controller to activate targets in the NFQLB shared memory instance
 
 If LoadBalancerEndpointSlices are missing:

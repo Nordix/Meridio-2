@@ -189,7 +189,7 @@ nftables (shared across all DGs in this LB Pod)
 - Sort by name for deterministic processing
 - Extract target identifiers from `endpoint.Identifier` (int pointer, Maglev slot index)
 - Extract target IPs from `endpoint.Addresses[].IP`
-- Filter to ready endpoints: `conditions.serving && !conditions.terminating`
+- Filter to eligible endpoints (`endpointEligible`): the DG's `spec.trafficEligibility` when set, otherwise the default rule `conditions.serving && !conditions.terminating`. See [Traffic Eligibility](distributiongroup.md#traffic-eligibility)
 - First occurrence of an identifier wins (duplicates across slices during transients are logged and skipped)
 
 **Deactivate removed targets:**
@@ -806,7 +806,7 @@ The LoadBalancer controller signals target availability to the router container 
 | Event | Action | Effect |
 |-------|--------|--------|
 | At least one target successfully activated for a DG | `Readiness.Set(dgName)` | Creates `lb-ready-<dgName>` |
-| All targets removed or DG has no ready endpoints | `Readiness.Remove(dgName)` | Removes the readiness file |
+| All targets removed or DG has no eligible endpoints | `Readiness.Remove(dgName)` | Removes the readiness file |
 | DG deleted or no longer belongs to this Gateway | `cleanupDistributionGroup()` → `Readiness.Remove()` | Removes the readiness file |
 | Container startup | `Readiness.Cleanup()` | Removes all `lb-ready-*` files (clean slate). Done right after config validation, so stale readiness state from a previous instance does not keep the router attracting external traffic before the LB is operational again |
 
@@ -835,7 +835,7 @@ The router controller calls `Readiness.Watch(ctx)` which uses `fsnotify` to dete
 
 - **`belongsToGateway`** — Direct parentRef matching, indirect L34Route matching, different-Gateway rejection
 - **`reconcileNFQLBInstance`** — Instance creation, idempotency, sequential ID assignment, freed ID reuse
-- **`reconcileTargets`** — Target activation/deactivation, non-ready endpoint filtering, missing identifier handling
+- **`reconcileTargets`** — Target activation/deactivation, endpoint eligibility filtering (default rule and trafficEligibility), missing identifier handling
 - **`reconcileFlows`** — Flow creation from L34Route, route filtering by Gateway/DG, flow deletion
 - **`endpointSliceEnqueue`** — GatewayRef filtering, ownerReference-based DG lookup
 - **`l34RouteEnqueue`** — Gateway+DG matching, wrong Gateway rejection
