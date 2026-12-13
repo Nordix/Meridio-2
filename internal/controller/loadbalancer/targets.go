@@ -82,12 +82,15 @@ func (c *Controller) reconcileTargets(ctx context.Context, distGroup *meridio2v1
 	}
 
 	// Build new targets map from LoadBalancerEndpointSlices.
-	// First occurrence of an identifier wins — during transients the same identifier
+	// First occurrence of an identifier wins. During transients the same identifier
 	// may briefly appear in multiple slices.
+	eligibility := distGroup.Spec.TrafficEligibility
+	ineligible := 0
 	newTargets := make(map[int][]string)
 	for _, lbeps := range ownedSlices {
 		for _, endpoint := range lbeps.Spec.Endpoints {
-			if !endpointReady(endpoint) {
+			if !endpointEligible(endpoint, eligibility) {
+				ineligible++
 				continue
 			}
 			if endpoint.Identifier == nil {
@@ -125,9 +128,9 @@ func (c *Controller) reconcileTargets(ctx context.Context, distGroup *meridio2v1
 		}
 	}
 
-	// Activate all desired targets unconditionally — nfqlb layer handles idempotency
+	// Activate all desired targets unconditionally; nfqlb layer handles idempotency
 	// and drift recovery internally.
-	var anyTargetReady bool
+	var anyTargetEligible bool
 	for identifier, ips := range newTargets {
 		// Sort IPs for deterministic comparison in AddTarget (avoids false
 		// "IPs changed" triggers when IPv4/IPv6 slices are processed in different order)
@@ -137,14 +140,14 @@ func (c *Controller) reconcileTargets(ctx context.Context, distGroup *meridio2v1
 			c.ConfigErrors.Inc(lbmetrics.ReasonRouteConfig)
 			errFinal = errors.Join(errFinal, err)
 		} else {
-			anyTargetReady = true
+			anyTargetEligible = true
 			logr.Info("Activated target", "distGroup", distGroup.Name, "identifier", identifier, "ips", ips)
 		}
 	}
 
 	// Manage readiness file: advertise VIPs only when at least one target is
 	// successfully activated (avoids blackhole when all AddTarget calls fail).
-	if anyTargetReady {
+	if anyTargetEligible {
 		if err := c.Readiness.Set(distGroup.Name); err != nil {
 			logr.Error(err, "Failed to create readiness file", "distGroup", distGroup.Name)
 		}
@@ -170,18 +173,61 @@ func (c *Controller) reconcileTargets(ctx context.Context, distGroup *meridio2v1
 		return errFinal
 	}
 
-	logr.Info("Reconciled targets", "distGroup", distGroup.Name, "count", len(newTargets))
+	eligibilityRule := "default"
+	if eligibility != nil {
+		eligibilityRule = "trafficEligibility"
+	}
+	kv := []any{"distGroup", distGroup.Name, "count", len(newTargets),
+		"ineligible", ineligible, "eligibilityRule", eligibilityRule}
+	if eligibility != nil {
+		kv = append(kv, "trafficEligibility", eligibility)
+	}
+	logr.Info("Reconciled targets", kv...)
 	return nil
 }
 
-// endpointReady is the LoadBalancer's policy for whether an endpoint should be
-// programmed as an NFQLB target. It is the single place that folds the endpoint
-// conditions into an activation decision — deliberately in the consumer, not on
-// the API type, because "should this endpoint receive traffic" is a consumer
-// policy question: once per-DistributionGroup policies exist, this is where they
-// plug in (e.g. keeping a terminating-but-serving endpoint in the distribution
-// table). Today the policy is the plain readiness fold: serving and not
-// terminating.
+// endpointEligible is the LoadBalancer's single decision point for whether an
+// endpoint should be programmed as an NFQLB target. The decision is made in the
+// consumer rather than on the API type, because "should this endpoint receive
+// traffic" is a consumer policy question. Without a trafficEligibility on the
+// DistributionGroup, the default rule (endpointReady) applies. Otherwise the
+// endpoint must satisfy at least one item of trafficEligibility.matches. Each
+// part of trafficEligibility is a constraint and an absent part imposes none,
+// so absent matches makes every endpoint eligible; the evaluation does not
+// depend on which forms the API currently allows.
+func endpointEligible(endpoint meridio2v1alpha1.LoadBalancerEndpoint, eligibility *meridio2v1alpha1.TrafficEligibility) bool {
+	if eligibility == nil {
+		return endpointReady(endpoint)
+	}
+	if len(eligibility.Matches) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(eligibility.Matches, func(match meridio2v1alpha1.EndpointMatch) bool {
+		// Criteria within an item are ANDed; new criteria are added here.
+		return conditionsMatch(endpoint.Conditions, match.Conditions)
+	})
+}
+
+// conditionsMatch reports whether every condition set in match equals the
+// endpoint's condition of the same name. A nil match sets no condition
+// criteria.
+func conditionsMatch(conditions meridio2v1alpha1.EndpointConditions, match *meridio2v1alpha1.EndpointConditionMatch) bool {
+	if match == nil {
+		return true
+	}
+	if match.Serving != nil && *match.Serving != conditions.Serving {
+		return false
+	}
+	if match.Terminating != nil && *match.Terminating != conditions.Terminating {
+		return false
+	}
+	return true
+}
+
+// endpointReady is the default eligibility rule, applied when a
+// DistributionGroup sets no trafficEligibility: the endpoint must be serving
+// and not terminating. This is the pre-existing behaviour and must not change,
+// since DistributionGroups that do not use trafficEligibility rely on it.
 func endpointReady(endpoint meridio2v1alpha1.LoadBalancerEndpoint) bool {
 	return endpoint.Conditions.Serving && !endpoint.Conditions.Terminating
 }

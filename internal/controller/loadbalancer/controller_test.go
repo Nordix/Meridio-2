@@ -646,9 +646,9 @@ var _ = Describe("LoadBalancer Controller", func() {
 		It("should skip terminating endpoints even when still serving", func() {
 			// The discriminating case the conditions split exists to express:
 			// Serving=true with Terminating=true must NOT activate a target under
-			// the current policy (ready = serving && !terminating). This is also
-			// the exact case a future drain policy would flip, so it pins the
-			// second clause of the activation filter.
+			// the default rule (serving && !terminating). trafficEligibility can
+			// opt into keeping such endpoints (see the trafficEligibility specs),
+			// so this pins the second clause of the default rule.
 			lbeps := newTestLBEPS(distGroup, []meridio2v1alpha1.LoadBalancerEndpoint{
 				{
 					Target:     meridio2v1alpha1.EndpointTarget{Name: "pod-1", UID: "uid-1"},
@@ -667,6 +667,88 @@ var _ = Describe("LoadBalancer Controller", func() {
 			// No target should be activated for a terminating endpoint.
 			mockInstance := mockNfqlb.instances[distGroup.Name]
 			Expect(mockInstance.targets).To(BeEmpty())
+		})
+
+		It("should activate a terminating but serving endpoint when trafficEligibility keeps it", func() {
+			distGroup.Spec.TrafficEligibility = &meridio2v1alpha1.TrafficEligibility{
+				Matches: []meridio2v1alpha1.EndpointMatch{
+					{Conditions: &meridio2v1alpha1.EndpointConditionMatch{Serving: new(true)}},
+				},
+			}
+			lbeps := newTestLBEPS(distGroup, []meridio2v1alpha1.LoadBalancerEndpoint{
+				{
+					Target:     meridio2v1alpha1.EndpointTarget{Name: "pod-1", UID: "uid-1"},
+					Addresses:  []meridio2v1alpha1.EndpointAddress{{IP: "10.0.0.1", Family: meridio2v1alpha1.IPv4}},
+					Identifier: new(int32(0)),
+					Conditions: meridio2v1alpha1.EndpointConditions{Serving: true, Terminating: true},
+				},
+			})
+
+			fakeClient = newFakeClient(scheme, lbeps)
+			controller.Client = fakeClient
+
+			err := controller.reconcileTargets(ctx, distGroup)
+			Expect(err).ToNot(HaveOccurred())
+
+			mockInstance := mockNfqlb.instances[distGroup.Name]
+			Expect(mockInstance.targets).To(HaveKeyWithValue(0, []string{"10.0.0.1"}))
+		})
+
+		It("should deactivate a target and clear readiness when trafficEligibility no longer admits it", func() {
+			controller.Readiness = readiness.NewManager(GinkgoT().TempDir())
+			distGroup.Spec.TrafficEligibility = &meridio2v1alpha1.TrafficEligibility{
+				Matches: []meridio2v1alpha1.EndpointMatch{
+					{Conditions: &meridio2v1alpha1.EndpointConditionMatch{Serving: new(true)}},
+				},
+			}
+			lbeps := newTestLBEPS(distGroup, []meridio2v1alpha1.LoadBalancerEndpoint{
+				{
+					Target:     meridio2v1alpha1.EndpointTarget{Name: "pod-1", UID: "uid-1"},
+					Addresses:  []meridio2v1alpha1.EndpointAddress{{IP: "10.0.0.1", Family: meridio2v1alpha1.IPv4}},
+					Identifier: new(int32(0)),
+					Conditions: meridio2v1alpha1.EndpointConditions{Serving: true, Terminating: true},
+				},
+			})
+			fakeClient = newFakeClient(scheme, lbeps)
+			controller.Client = fakeClient
+
+			Expect(controller.reconcileTargets(ctx, distGroup)).To(Succeed())
+			mockInstance := mockNfqlb.instances[distGroup.Name]
+			Expect(mockInstance.targets).To(HaveKey(0))
+			Expect(controller.Readiness.IsReady()).To(BeTrue())
+
+			// Removing trafficEligibility falls back to the default rule, which
+			// excludes the terminating endpoint, so its target is deactivated
+			// and the readiness file is removed.
+			distGroup.Spec.TrafficEligibility = nil
+			Expect(controller.reconcileTargets(ctx, distGroup)).To(Succeed())
+			Expect(mockInstance.targets).To(BeEmpty())
+			Expect(controller.Readiness.IsReady()).To(BeFalse())
+		})
+
+		It("should activate a non-serving endpoint and create the readiness file when trafficEligibility admits every endpoint", func() {
+			// Pins the documented VIP effect: criteria that ignore serving keep
+			// the readiness file (and so the VIP advertisement) even when no Pod
+			// passes its readiness probe.
+			controller.Readiness = readiness.NewManager(GinkgoT().TempDir())
+			distGroup.Spec.TrafficEligibility = &meridio2v1alpha1.TrafficEligibility{
+				Matches: []meridio2v1alpha1.EndpointMatch{{}},
+			}
+			lbeps := newTestLBEPS(distGroup, []meridio2v1alpha1.LoadBalancerEndpoint{
+				{
+					Target:     meridio2v1alpha1.EndpointTarget{Name: "pod-1", UID: "uid-1"},
+					Addresses:  []meridio2v1alpha1.EndpointAddress{{IP: "10.0.0.1", Family: meridio2v1alpha1.IPv4}},
+					Identifier: new(int32(0)),
+					Conditions: meridio2v1alpha1.EndpointConditions{Serving: false, Terminating: false},
+				},
+			})
+			fakeClient = newFakeClient(scheme, lbeps)
+			controller.Client = fakeClient
+
+			Expect(controller.reconcileTargets(ctx, distGroup)).To(Succeed())
+			mockInstance := mockNfqlb.instances[distGroup.Name]
+			Expect(mockInstance.targets).To(HaveKey(0))
+			Expect(controller.Readiness.IsReady()).To(BeTrue())
 		})
 
 		It("should deactivate removed targets with correct index", func() {
@@ -788,6 +870,53 @@ var _ = Describe("LoadBalancer Controller", func() {
 			Expect(mockInstance.targets[0]).To(Equal([]string{"10.0.0.1"}),
 				"first-occurrence-wins: slice-a should take priority over slice-b for identifier=0")
 		})
+	})
+
+	Describe("endpointEligible", func() {
+		endpoint := func(serving, terminating bool) meridio2v1alpha1.LoadBalancerEndpoint {
+			return meridio2v1alpha1.LoadBalancerEndpoint{
+				Conditions: meridio2v1alpha1.EndpointConditions{Serving: serving, Terminating: terminating},
+			}
+		}
+		conditions := func(serving, terminating *bool) meridio2v1alpha1.EndpointMatch {
+			return meridio2v1alpha1.EndpointMatch{
+				Conditions: &meridio2v1alpha1.EndpointConditionMatch{Serving: serving, Terminating: terminating},
+			}
+		}
+		matches := func(entries ...meridio2v1alpha1.EndpointMatch) *meridio2v1alpha1.TrafficEligibility {
+			return &meridio2v1alpha1.TrafficEligibility{Matches: entries}
+		}
+
+		DescribeTable("evaluates the endpoint against the eligibility criteria",
+			func(ep meridio2v1alpha1.LoadBalancerEndpoint, eligibility *meridio2v1alpha1.TrafficEligibility, want bool) {
+				Expect(endpointEligible(ep, eligibility)).To(Equal(want))
+			},
+			// Omitted trafficEligibility: the default rule, serving && !terminating.
+			Entry("default: serving, not terminating", endpoint(true, false), nil, true),
+			Entry("default: not serving", endpoint(false, false), nil, false),
+			Entry("default: serving and terminating", endpoint(true, true), nil, false),
+
+			// No criteria: every endpoint is eligible.
+			Entry("absent matches imposes no constraint", endpoint(false, true), &meridio2v1alpha1.TrafficEligibility{}, true),
+			Entry("entry with no criteria", endpoint(false, true), matches(meridio2v1alpha1.EndpointMatch{}), true),
+			Entry("entry with empty conditions", endpoint(false, true), matches(conditions(nil, nil)), true),
+
+			// A set condition must equal the endpoint's condition; unset is not considered.
+			Entry("serving=true keeps a terminating endpoint", endpoint(true, true), matches(conditions(new(true), nil)), true),
+			Entry("serving=true rejects a non-serving endpoint", endpoint(false, false), matches(conditions(new(true), nil)), false),
+			Entry("serving=false matches a non-serving endpoint", endpoint(false, false), matches(conditions(new(false), nil)), true),
+			Entry("terminating=false rejects a terminating endpoint", endpoint(true, true), matches(conditions(nil, new(false))), false),
+
+			// AND within an entry.
+			Entry("AND: both conditions met", endpoint(true, false), matches(conditions(new(true), new(false))), true),
+			Entry("AND: one condition not met", endpoint(true, true), matches(conditions(new(true), new(false))), false),
+
+			// OR across entries.
+			Entry("OR: second entry matches", endpoint(false, true),
+				matches(conditions(new(true), nil), conditions(nil, new(true))), true),
+			Entry("OR: no entry matches", endpoint(false, false),
+				matches(conditions(new(true), nil), conditions(nil, new(true))), false),
+		)
 	})
 
 	Describe("reconcileFlows", func() {
