@@ -405,14 +405,19 @@ The monitoring goroutine sets per-IP-family Pod readiness gate conditions based 
   2. Per-IP-family gate — `ipv4-connectivity=True` required for IPv4 next-hops, `ipv6-connectivity=True` for IPv6
   If a gate is not declared for a specific IP family (e.g., IPv4-only Gateway), the Pod is included for that family (gate not applicable).
 
-### Metrics and Route Monitoring (post-MVP)
+### Metrics and Route Monitoring
 
-Meridio v1 exposes per-GatewayRouter metrics and monitors BIRD route counts:
+The router container exposes Prometheus metrics via the controller-runtime metrics
+server when `--metrics-bind-address` is set (off by default). They cover BGP and BFD
+session state, per-peer imported and announced route counts, scrape success and
+policy rule/route configuration failures. See
+[router metrics](../development/metrics/router.md) for the full list and how to
+enable and scrape them.
 
-- **Route count monitoring**: Periodic `birdc show route count` to track total routes in BIRD tables. Meridio v1 logs route count changes and rate-limits the output (see `stats.go`).
-- **GatewayRouter metrics**: Per-GatewayRouter up/down state exposed via OpenTelemetry. Includes per-IP-family connectivity status. (In Meridio v1 these were called "gateway metrics" — the resource was renamed to GatewayRouter in Meridio-2 to avoid ambiguity with Gateway API's Gateway.)
+Some Meridio v1 observability remains unimplemented here:
+
+- **Table-wide route count monitoring**: Periodic `birdc show route count` to track total routes in BIRD tables (the metrics above count routes per peer only). Meridio v1 logs route count changes and rate-limits the output (see `stats.go`).
 - **Memory monitoring**: `birdc show memory` for BIRD memory usage tracking.
-- These should be exposed as Prometheus metrics via the controller-runtime metrics server (already wired but unused).
 
 ### Feature Parity with Meridio v1
 
@@ -429,7 +434,7 @@ Meridio v1 exposes per-GatewayRouter metrics and monitors BIRD route counts:
 | BIRD log monitoring | ✅ | ⚠️ | File-based logging added; no stderr parsing or structured re-emission |
 | Connectivity → health signal | ✅ | ❌ | Meridio-1 signals NSP; this controller only logs |
 | Error propagation | ✅ | ✅ | errgroup cancels context on BIRD/monitor failure |
-| Metrics | ✅ | ❌ | Meridio-1 has gateway metrics |
+| Metrics | ✅ | ⚠️ | BGP/BFD session, per-peer route count and route-config-error Prometheus metrics implemented; table-wide route count and memory monitoring still missing |
 | Config generation method | `fmt.Sprintf` | `text/template` | Migrated for maintainability and auth template composition |
 
 ## Testing
