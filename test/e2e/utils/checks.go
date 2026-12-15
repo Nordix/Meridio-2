@@ -126,6 +126,45 @@ func ExpectDistributionGroupsAvailable(namespace string, groups ...string) {
 	}
 }
 
+// ExpectLBEndpointSlicesHaveIdentifiers asserts that the DistributionGroup has
+// at least one LoadBalancerEndpointSlice and that every endpoint in them has been
+// assigned a Maglev identifier. An endpoint without one cannot be programmed
+// into the data plane, so this is the point where "the controller saw the
+// target" becomes "the load balancer can address it".
+func ExpectLBEndpointSlicesHaveIdentifiers(namespace, distributionGroup string) {
+	GinkgoHelper()
+	By(fmt.Sprintf("reading the LoadBalancerEndpointSlices for DistributionGroup %s", distributionGroup))
+	Eventually(func(g Gomega) {
+		out, err := utils.Run(exec.Command("kubectl", "get", "lbeslice", "-n", namespace,
+			"-l", fmt.Sprintf("meridio-2.nordix.org/distribution-group=%s", distributionGroup),
+			"-o", "json"))
+		g.Expect(err).NotTo(HaveOccurred())
+
+		var result struct {
+			Items []struct {
+				Spec struct {
+					Endpoints []struct {
+						Target struct {
+							Name string `json:"name"`
+						} `json:"target"`
+						Identifier *int32 `json:"identifier"`
+					} `json:"endpoints"`
+				} `json:"spec"`
+			} `json:"items"`
+		}
+		g.Expect(utils.ParseJSON(out, &result)).To(Succeed())
+		g.Expect(result.Items).NotTo(BeEmpty(),
+			"no LoadBalancerEndpointSlices found for %s", distributionGroup)
+
+		for _, slice := range result.Items {
+			for _, ep := range slice.Spec.Endpoints {
+				g.Expect(ep.Identifier).NotTo(BeNil(),
+					"endpoint %s of %s is missing its Maglev identifier", ep.Target.Name, distributionGroup)
+			}
+		}
+	}).Should(Succeed())
+}
+
 // ExpectENCCount asserts that exactly count EndpointNetworkConfiguration
 // resources exist in the namespace -- one per target Pod.
 func ExpectENCCount(namespace string, count int) {

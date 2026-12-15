@@ -40,11 +40,20 @@ import (
 
 var _ = Describe("Pod Cache Label", Label(labelSuitePodCacheLabel, labelIPv4), Ordered, func() {
 	const (
-		namespace   = "e2e-pod-cache-label"
-		gatewayName = "gw-pcl"
-		vip         = "50.0.0.1"
-		cacheLabel  = "meridio-2.nordix.org/managed"
-		cacheLabelV = "true"
+		namespace         = "e2e-pod-cache-label"
+		gatewayName       = "gw-pcl"
+		distributionGroup = "dg-pcl"
+		vip               = "50.0.0.1"
+		targetApp         = "target-pcl"
+		cacheLabel        = "meridio-2.nordix.org/managed"
+		cacheLabelV       = "true"
+
+		// From suites/pod-cache-label: gateway.yaml runs one LB replica, and
+		// targets.yaml runs two target Pods, a labeled and an unlabeled one,
+		// of which only the labeled one gets an ENC.
+		lbReplicas     = 1
+		targetReplicas = 2
+		encCount       = 1
 	)
 
 	var (
@@ -55,8 +64,8 @@ var _ = Describe("Pod Cache Label", Label(labelSuitePodCacheLabel, labelIPv4), O
 
 	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
 		Namespace:   namespace,
-		Gateways:    map[string][]string{gatewayName: {"dg-pcl"}},
-		TargetLabel: "app=target-pcl",
+		Gateways:    map[string][]string{gatewayName: {distributionGroup}},
+		TargetLabel: "app=" + targetApp,
 	})
 
 	BeforeEach(func() {
@@ -84,25 +93,60 @@ var _ = Describe("Pod Cache Label", Label(labelSuitePodCacheLabel, labelIPv4), O
 			e2eutils.ExpectGatewayCondition(namespace, gatewayName, "Programmed")
 		})
 
+		It(fmt.Sprintf("should deploy %s", countOf(lbReplicas, "LB Pod")), func() {
+			e2eutils.ExpectLBPodsRunning(namespace, gatewayName, lbReplicas)
+		})
+
+		It("should have all LB Pod containers ready", func() {
+			e2eutils.ExpectLBPodContainersReady(namespace, gatewayName)
+		})
+
+		// Label only: whether the LB Pods are up is asserted by the two specs
+		// above, so a failure here means the label is missing, not that the
+		// Pods are.
 		It("should have the cache label on the LB Deployment Pods", func() {
 			ctx := context.Background()
 
-			By("finding the LB Pods for the gateway")
-			Eventually(func() bool {
+			By("reading the labels of every LB Pod for the gateway")
+			Eventually(func(g Gomega) {
 				pods, err := clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
 					LabelSelector: fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", gatewayName),
 				})
-				if err != nil || len(pods.Items) == 0 {
-					return false
-				}
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(pods.Items).NotTo(BeEmpty(), "no LB Pods found for %s", gatewayName)
 				for _, pod := range pods.Items {
-					if pod.Labels[cacheLabel] != cacheLabelV {
-						return false
-					}
+					g.Expect(pod.Labels).To(HaveKeyWithValue(cacheLabel, cacheLabelV),
+						"LB Pod %s should carry the cache label", pod.Name)
 				}
-				return pods.Items[0].Status.Phase == corev1.PodRunning
-			}).Should(BeTrue(),
-				"LB Pods should be Running and have the cache label")
+			}).Should(Succeed())
+		})
+
+		It("should populate Gateway status.addresses with the VIP", func() {
+			e2eutils.ExpectGatewayAddresses(namespace, gatewayName, vip)
+		})
+
+		It("should have the DistributionGroup Available", func() {
+			e2eutils.ExpectDistributionGroupsAvailable(namespace, distributionGroup)
+		})
+
+		// One ENC for two target Pods: only the labeled one is in the
+		// controller's Pod cache. The per-Pod presence/absence specs below say
+		// which Pod; this one says there is nothing else, e.g. no ENC leaking
+		// through for the unlabeled Pod under another name.
+		It(fmt.Sprintf("should create %s, for the labeled target Pod only", countOf(encCount, "ENC")), func() {
+			e2eutils.ExpectENCCount(namespace, encCount)
+		})
+
+		It("should create LoadBalancerEndpointSlices with Maglev IDs for the DistributionGroup", func() {
+			e2eutils.ExpectLBEndpointSlicesHaveIdentifiers(namespace, distributionGroup)
+		})
+
+		It(fmt.Sprintf("should have %s running with a sidecar", countOf(targetReplicas, "target Pod")), func() {
+			e2eutils.ExpectRunningPods(namespace, "app="+targetApp, targetReplicas)
+		})
+
+		It("should have all ENCs Ready", func() {
+			e2eutils.ExpectENCsReady(namespace, encCount)
 		})
 
 		It("should create an ENC with non-empty next-hops for a labeled app Pod", func() {

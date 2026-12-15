@@ -55,25 +55,7 @@ func init() {
 		Describe(suite.name, Label(suite.suiteLabel, labelIPv4), Ordered, func() {
 			e2eutils.DumpDiagnosticsOnFailure(suite.diagnostics())
 
-			Context("Deployment", func() {
-				for _, gw := range suite.gateways {
-					It(fmt.Sprintf("[%s] should be Accepted", gw.name), func() {
-						e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Accepted")
-					})
-
-					It(fmt.Sprintf("[%s] should be Programmed", gw.name), func() {
-						e2eutils.ExpectGatewayCondition(suite.namespace, gw.name, "Programmed")
-					})
-
-					It(fmt.Sprintf("[%s] should deploy %s", gw.name, countOf(suite.lbPodCount(), "LB Pod")), func() {
-						e2eutils.ExpectLBPodsRunning(suite.namespace, gw.name, suite.lbPodCount())
-					})
-
-					It(fmt.Sprintf("[%s] should have all LB Pod containers ready", gw.name), func() {
-						e2eutils.ExpectLBPodContainersReady(suite.namespace, gw.name)
-					})
-				}
-			})
+			defineDeploymentPhase(suite)
 
 			Context("Authentication", func() {
 				for _, gw := range suite.gateways {

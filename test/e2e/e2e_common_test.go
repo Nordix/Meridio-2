@@ -20,18 +20,15 @@ package e2e
 
 import (
 	"fmt"
-	"os/exec"
 
 	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
 
 	e2eutils "github.com/nordix/meridio-2/test/e2e/utils"
-	"github.com/nordix/meridio-2/test/utils"
 )
 
 // Shared description of a deployable topology and the Deployment phase that
 // asserts it converged. Ten suites describe themselves with suiteTestCase, and
-// five build their Deployment phase from defineDeploymentPhase, so none of it
+// seven build their Deployment phase from defineDeploymentPhase, so none of it
 // belongs in a file named after one suite.
 //
 // The spec tree is built here rather than in test/e2e/utils on purpose: this is
@@ -145,40 +142,8 @@ func defineDeploymentPhase(suite suiteTestCase) {
 		})
 
 		It("should create LoadBalancerEndpointSlices with Maglev IDs for each DistributionGroup", func() {
-			By("reading the LoadBalancerEndpointSlices for each DistributionGroup")
 			for _, gw := range suite.gateways {
-				Eventually(func(g Gomega) {
-					// Get LoadBalancerEndpointSlices for this DistributionGroup
-					cmd := exec.Command("kubectl", "get", "lbeslice", "-n", suite.namespace,
-						"-l", fmt.Sprintf("meridio-2.nordix.org/distribution-group=%s", gw.dgName),
-						"-o", "json")
-					out, err := utils.Run(cmd)
-					g.Expect(err).NotTo(HaveOccurred())
-
-					// Parse JSON to verify Maglev IDs
-					var result struct {
-						Items []struct {
-							Spec struct {
-								Endpoints []struct {
-									Target struct {
-										Name string `json:"name"`
-									} `json:"target"`
-									Identifier *int32 `json:"identifier"`
-								} `json:"endpoints"`
-							} `json:"spec"`
-						} `json:"items"`
-					}
-					err = utils.ParseJSON(out, &result)
-					g.Expect(err).NotTo(HaveOccurred())
-					g.Expect(result.Items).NotTo(BeEmpty(), "no LoadBalancerEndpointSlices found for %s", gw.dgName)
-
-					// Verify Maglev ID assigned for all endpoints
-					for _, slice := range result.Items {
-						for _, ep := range slice.Spec.Endpoints {
-							g.Expect(ep.Identifier).NotTo(BeNil(), "endpoint %s missing identifier", ep.Target.Name)
-						}
-					}
-				}).Should(Succeed())
+				e2eutils.ExpectLBEndpointSlicesHaveIdentifiers(suite.namespace, gw.dgName)
 			}
 		})
 
