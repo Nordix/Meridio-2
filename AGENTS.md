@@ -2,16 +2,21 @@
 
 ## Project Structure
 
-**Single-group layout (default):**
+**Single-group layout (this project):**
 ```
-cmd/main.go                    Manager entry (registers controllers/webhooks)
-api/<version>/*_types.go       CRD schemas (+kubebuilder markers)
-api/<version>/zz_generated.*   Auto-generated (DO NOT EDIT)
-internal/controller/*          Reconciliation logic
-internal/webhook/*             Validation/defaulting (if present)
+cmd/<binary>/main.go           Entry points: controller-manager, stateless-load-balancer,
+                               router, network-sidecar
+pkg/app/app.go                 controller-manager setup (registers controllers/webhooks)
+api/v1alpha1/*_types.go        CRD schemas (+kubebuilder markers)
+api/v1alpha1/zz_generated.*    Auto-generated (DO NOT EDIT)
+internal/controller/<name>/*   Reconciliation logic, one package per controller
+internal/webhook/v1alpha1/*    Validation/defaulting (L34Route)
+internal/*                     Other packages, e.g. data plane (bird, nfqlb, nftables)
 config/crd/bases/*             Generated CRDs (DO NOT EDIT)
 config/rbac/manager-role.yaml   Hand-maintained namespace-scoped Role
 config/rbac/manager-clusterrole.yaml  Hand-maintained ClusterRole (GatewayClass only)
+config/rbac/lb-serviceaccount.yaml    Hand-maintained ServiceAccount and Role for LB Pods
+config/templates/*             LB Deployment template used by the Gateway controller
 config/samples/*               Example CRs (edit these)
 Makefile                       Build/test/deploy commands
 PROJECT                        Kubebuilder metadata Auto-generated (DO NOT EDIT)
@@ -46,6 +51,7 @@ Multi-group layout organizes APIs by group name (e.g., `batch`, `apps`). Check t
 ### Hand-Maintained RBAC
 - `config/rbac/manager-role.yaml` - namespace-scoped Role (edit manually)
 - `config/rbac/manager-clusterrole.yaml` - ClusterRole for cluster-scoped resources (edit manually)
+- `config/rbac/lb-serviceaccount.yaml` - ServiceAccount and Role for the LB Pods (edit manually)
 - RBAC is NOT generated from kubebuilder markers — `make manifests` does not produce RBAC files
 
 ### Never Remove Scaffold Markers
@@ -68,8 +74,7 @@ Do not use `/` in branch names (e.g., `fix/my-feature`). The CI pipeline uses br
 
 **After editing `*_types.go` or markers:**
 ```
-make manifests  # Regenerate CRDs/webhooks from markers
-make generate   # Regenerate DeepCopy methods
+make generate   # Regenerate CRDs/webhooks (make manifests) and DeepCopy methods
 ```
 
 **After editing `*.go` files:**
@@ -152,11 +157,18 @@ kubebuilder create webhook \
 ## Testing & Development
 
 ```bash
-make test              # Run unit tests (uses envtest: real K8s API + etcd)
-make run               # Run locally (uses current kubeconfig context)
+make test              # Run unit tests (some packages use envtest: real K8s API + etcd)
+make test-integration  # Run integration tests (need CAP_NET_ADMIN)
+make check             # lint + fmt + vet + unit tests (also run by the pre-commit hook)
 ```
 
-Tests use **Ginkgo + Gomega** (BDD style). Check `suite_test.go` for setup.
+Most unit tests use the standard `testing` package with testify and the
+controller-runtime fake client. envtest is used for CRD validation
+(`api/v1alpha1/suite_test.go`), the L34Route webhook and router integration
+tests. Ginkgo + Gomega are used in a few packages (`internal/webhook`,
+`internal/controller/loadbalancer`, `internal/nfqlb`) and in `test/e2e`. Follow
+the style of the package you are editing. See
+[docs/development/testing.md](docs/development/testing.md) for all test layers.
 
 ## Deployment Workflow
 
@@ -164,17 +176,24 @@ Tests use **Ginkgo + Gomega** (BDD style). Check `suite_test.go` for setup.
 # 1. Regenerate manifests
 make manifests generate
 
-# 2. Build & deploy
-export IMG=<registry>/<project>:tag
-make docker-build docker-push IMG=$IMG  # Or: kind load docker-image $IMG --name <cluster>
-make deploy IMG=$IMG
+# 2. Build & deploy (images are tagged $REGISTRY/<image>:$VERSION)
+export REGISTRY=<registry> VERSION=<tag>
+make controller-manager  # Build, tag and push; BUILD_STEPS="build tag" skips the push
+                         # (then: kind load docker-image $REGISTRY/controller-manager:$VERSION)
+make deploy              # cert-manager and Gateway API CRDs if missing, then CRDs, webhooks,
+                         # RBAC and controller-manager into $NAMESPACE (meridio-2)
 
 # 3. Test
 kubectl apply -k config/samples/
 
 # 4. Debug
-kubectl logs -n <project>-system deployment/<project>-controller-manager -c manager -f
+kubectl logs -n meridio-2 deployment/meridio-2-controller-manager -c manager -f
 ```
+
+`make deploy` installs only the control plane. The LB Pods use the images in
+`config/templates/lb-deployment.yaml`, and a working data plane also needs a
+secondary network and a BGP peer. For an end-to-end setup with locally built
+images, use the e2e harness as described in [docs/INSTALL.md](docs/INSTALL.md).
 
 ### API Design
 
@@ -200,15 +219,9 @@ kubectl logs -n <project>-system deployment/<project>-controller-manager -c mana
 
 ### Controller Design
 
-**RBAC markers in** `internal/controller/*_controller.go`:
-
-```go
-// +kubebuilder:rbac:groups=mygroup.example.com,resources=mykinds,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=mygroup.example.com,resources=mykinds/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=mygroup.example.com,resources=mykinds/finalizers,verbs=update
-// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
-// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
-```
+**RBAC**: Do not add `+kubebuilder:rbac` markers. When a controller needs new
+permissions, edit the hand-maintained RBAC files (see
+[Hand-Maintained RBAC](#hand-maintained-rbac)).
 
 **Implementation rules:**
 - **Idempotent reconciliation**: Safe to run multiple times
@@ -243,20 +256,17 @@ Generated code includes: status conditions (`metav1.Condition`), finalizers, own
 
 ```bash
 # Generate dist/install.yaml from Kustomize manifests
-make build-installer IMG=<registry>/<project>:tag
+make build-installer REGISTRY=<registry> VERSION=<tag>
 ```
 
 **Key points:**
 - The `dist/install.yaml` is generated from Kustomize manifests (CRDs, RBAC, Deployment)
-- Commit this file to your repository for easy distribution
+- `dist/` is git-ignored, and the release workflow does not publish `install.yaml`
 - Users only need `kubectl` to install (no additional tools required)
 
-**Example:** Users install with a single command:
-```bash
-kubectl apply -f https://raw.githubusercontent.com/<org>/<repo>/<tag>/dist/install.yaml
-```
-
 ### Option 2: Helm Chart
+
+Not set up in this project (there is no `dist/chart/`).
 
 ```bash
 kubebuilder edit --plugins=helm/v2-alpha  # One-time, generates dist/chart/
@@ -271,8 +281,9 @@ kubebuilder edit --plugins=helm/v2-alpha  # One-time, generates dist/chart/
 ### Publish Container Image
 
 ```bash
-export IMG=<registry>/<project>:<version>
-make docker-build docker-push IMG=$IMG
+# Build, tag and push all images (controller-manager, stateless-load-balancer,
+# router, network-sidecar, example-target) as <registry>/<image>:<version>
+make REGISTRY=<registry> VERSION=<version>
 ```
 
 ## References
