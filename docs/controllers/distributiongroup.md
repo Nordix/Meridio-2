@@ -735,6 +735,9 @@ Deploy to cluster and verify:
 
 ### Controller Flags
 
+The DistributionGroup controller runs in the controller-manager process; its
+process-wide flags are documented in [controller-manager.md](controller-manager.md).
+
 **`--namespace`**: Limit to single namespace (empty = all namespaces)
 
 **`--controller-name`**: 
