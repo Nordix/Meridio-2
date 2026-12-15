@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 package e2e
 
@@ -75,9 +74,8 @@ const (
 )
 
 // scalingGwTestCase describes one gateway/VIP pair exercised by the scaling
-// tests. It follows the suite-specific test-case struct convention used by the
-// SCTP suite (sctpGwTestCase): shared field names (name, vip) plus fields
-// specific to this suite (family, tcpPort).
+// tests. It follows the suite-specific test-case struct convention: shared field
+// names (name, vip) plus fields specific to this suite (family, tcpPort).
 type scalingGwTestCase struct {
 	name    string
 	family  string // "IPv4" or "IPv6"
@@ -112,6 +110,11 @@ func trafficDurationFor(oldN, newN int) time.Duration {
 }
 
 // runningTargetCount returns the number of Running target-bds pods.
+//
+// Still hand-rolled rather than using ExpectRunningPods: the node-drain suite
+// polls it inside an Eventually with its own 3 minute budget (rescheduling
+// after a drain is slower than ordinary convergence), and the shared helper
+// owns its own Eventually with the suite-wide budget.
 func runningTargetCount(g Gomega) int {
 	cmd := exec.Command("kubectl", "get", "pods", "-n", scalingNamespace,
 		"-l", "app="+scalingTargetApp, "--field-selector=status.phase=Running",
@@ -168,7 +171,7 @@ func scaleTargets(replicas int) {
 		out, err := utils.Run(cmd)
 		g.Expect(err).NotTo(HaveOccurred())
 		lines := utils.GetNonEmptyLines(out)
-		g.Expect(len(lines)).To(Equal(replicas), "expected %d ENCs", replicas)
+		g.Expect(lines).To(HaveLen(replicas), "expected %d ENCs", replicas)
 		for _, status := range lines {
 			g.Expect(status).To(Equal("True"))
 		}
@@ -183,7 +186,7 @@ func maxTargetRestartCount(g Gomega) int {
 	out, err := utils.Run(cmd)
 	g.Expect(err).NotTo(HaveOccurred())
 	maxCount := 0
-	for _, f := range strings.Fields(strings.TrimSpace(out)) {
+	for f := range strings.FieldsSeq(strings.TrimSpace(out)) {
 		var n int
 		if _, scanErr := fmt.Sscanf(f, "%d", &n); scanErr == nil && n > maxCount {
 			maxCount = n
@@ -199,6 +202,22 @@ func mustMaxRestartCount() int {
 		count = maxTargetRestartCount(g)
 	}).Should(Succeed())
 	return count
+}
+
+// scaleStepContext declares one scale transition inside its own container,
+// named "<direction> <oldN>-><newN>" so the transition is the report's phase
+// level: "Endpoint Scaling > Scale-out 2->3 > should keep traffic flowing ...".
+//
+// Each step MUST get its own container. scaleStep declares a BeforeAll, and
+// Ginkgo runs every BeforeAll in an Ordered container before that container's
+// *first* spec — not before the specs that follow it. Two steps sharing one
+// container therefore ran the second step's precondition (which waits for the
+// post-scale endpoint count) before the first step had scaled anything, so it
+// could only time out.
+func scaleStepContext(direction string, oldN, newN int) {
+	Context(fmt.Sprintf("%s %d->%d", direction, oldN, newN), func() {
+		scaleStep(oldN, newN)
+	})
 }
 
 // scaleStep runs one scale transition from oldN to newN endpoints and verifies
@@ -227,13 +246,11 @@ func scaleStep(oldN, newN int) {
 
 	BeforeAll(func() {
 		By(fmt.Sprintf("confirming %d endpoints before scaling to %d", oldN, newN))
-		Eventually(func(g Gomega) {
-			g.Expect(runningTargetCount(g)).To(Equal(oldN))
-		}).Should(Succeed())
+		e2eutils.ExpectRunningPods(scalingNamespace, "app="+scalingTargetApp, oldN)
 		restartsBefore = mustMaxRestartCount()
 	})
 
-	It(fmt.Sprintf("keeps traffic flowing while scaling to target (all gateways/families) during %d->%d", oldN, newN), func() {
+	It("should keep traffic flowing on all gateways/families", func() {
 		By("starting long-lived in-flight traffic for every gateway/family concurrently")
 		handles := make([]*e2eutils.TrafficHandle, len(scalingGateways))
 		for i, gw := range scalingGateways {
@@ -255,16 +272,14 @@ func scaleStep(oldN, newN int) {
 			// not bounded; only require that traffic kept flowing — connections
 			// were served by endpoints through the transition. Steady-state
 			// correctness is asserted by the distribution spec below.
-			Expect(len(hosts)).To(BeNumerically(">", 0),
-				"%s %d->%d on %s: no traffic was served during the scale (hosts: %v)",
+			Expect(hosts).ToNot(BeEmpty(), "%s %d->%d on %s: no traffic was served during the scale (hosts: %v)",
 				gw.family, oldN, newN, gw.name, hosts)
 		}
 	})
 
-	It(fmt.Sprintf("load balances new connections across the %d endpoints after %d->%d", newN, oldN, newN), func() {
+	It(fmt.Sprintf("should load balance new connections across the %d endpoints", newN), func() {
 		wantCoverage := minCoverage(newN)
 		for _, gw := range scalingGateways {
-			gw := gw
 			By(fmt.Sprintf("sending fresh %s traffic to %s (%s)", gw.family, gw.name, gw.vip))
 			// Retry: after a scale, the LB data plane (endpoint slices -> nfqlb
 			// Maglev table) may take a moment to converge to the new endpoint
@@ -283,7 +298,7 @@ func scaleStep(oldN, newN int) {
 		}
 	})
 
-	It(fmt.Sprintf("does not restart any target container during %d->%d", oldN, newN), func() {
+	It("should not restart any target container", func() {
 		Eventually(func(g Gomega) {
 			g.Expect(maxTargetRestartCount(g)).To(Equal(restartsBefore),
 				"no target container should restart during %d->%d", oldN, newN)
@@ -291,56 +306,29 @@ func scaleStep(oldN, newN int) {
 	})
 }
 
-var _ = Describe("Endpoint Scaling", Label("dual-stack"), Serial, Ordered, func() {
+var _ = Describe("Endpoint Scaling", Label(labelSuiteScaling, labelDualStack), Serial, Ordered, func() {
 	BeforeAll(func() {
-		SetDefaultEventuallyTimeout(5 * time.Minute)
-		SetDefaultEventuallyPollingInterval(2 * time.Second)
-
 		By("verifying gateways are Programmed")
 		for _, gw := range []string{"gw-bds1", "gw-bds2"} {
-			gw := gw
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", gw, "-n", scalingNamespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Programmed')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
+			e2eutils.ExpectGatewayCondition(scalingNamespace, gw, "Programmed")
 		}
 
 		By("verifying DistributionGroups are Available")
-		for _, dg := range []string{"dg-bds1", "dg-bds2"} {
-			dg := dg
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "distg", dg, "-n", scalingNamespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Available')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
-		}
+		e2eutils.ExpectDistributionGroupsAvailable(scalingNamespace, "dg-bds1", "dg-bds2")
 
 		By(fmt.Sprintf("ensuring baseline of %d (min) target endpoints", scalingMinReplicas))
 		scaleTargets(scalingMinReplicas)
 
 		By("waiting for VIP routes to propagate to the VPN gateway (both families)")
 		for _, gw := range scalingGateways {
-			gw := gw
 			Eventually(func() error { return e2eutils.Ping(gw.vip) }).Should(Succeed())
 		}
 	})
 
-	// On any spec failure, dump the LB/target data-plane state so an
-	// intermittent traffic-loss failure is actionable (control-plane Ready vs
-	// data-plane programmed/routable). Read-only; runs only when a spec failed.
-	AfterEach(func() {
-		if CurrentSpecReport().Failed() {
-			GinkgoWriter.Print(e2eutils.DataPlaneDiagnostics{
-				Namespace:   scalingNamespace,
-				Gateways:    map[string][]string{"gw-bds1": {"dg-bds1"}, "gw-bds2": {"dg-bds2"}},
-				TargetLabel: "app=" + scalingTargetApp,
-			}.Collect())
-		}
+	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+		Namespace:   scalingNamespace,
+		Gateways:    map[string][]string{"gw-bds1": {"dg-bds1"}, "gw-bds2": {"dg-bds2"}},
+		TargetLabel: "app=" + scalingTargetApp,
 	})
 
 	// Scale-out with traffic continuity.
@@ -348,26 +336,14 @@ var _ = Describe("Endpoint Scaling", Label("dual-stack"), Serial, Ordered, func(
 	// step and a bigger multi-instance jump.
 	// Acceptance criteria: established connections continue (bounded), new
 	// endpoints receive new connections after Ready, no container restarts.
-	Context("Scale-out (single step then bigger jump, up to max)", func() {
-		Context(fmt.Sprintf("single-instance step %d->%d", scalingMinReplicas, scalingMinReplicas+1), func() {
-			scaleStep(scalingMinReplicas, scalingMinReplicas+1)
-		})
-		Context(fmt.Sprintf("bigger jump %d->%d", scalingMinReplicas+1, scalingMaxReplicas), func() {
-			scaleStep(scalingMinReplicas+1, scalingMaxReplicas)
-		})
-	})
+	scaleStepContext("Scale-out", scalingMinReplicas, scalingMinReplicas+1)
+	scaleStepContext("Scale-out", scalingMinReplicas+1, scalingMaxReplicas)
 
 	// Scale-in with traffic continuity.
 	// Decrease instances down to the documented min, covering a single-instance
 	// step and a bigger multi-instance jump.
 	// Acceptance criteria: connections on removed endpoints drain/terminate as
 	// designed while surviving/new connections continue (bounded), no restarts.
-	Context("Scale-in (single step then bigger jump, down to min)", func() {
-		Context(fmt.Sprintf("single-instance step %d->%d", scalingMaxReplicas, scalingMaxReplicas-1), func() {
-			scaleStep(scalingMaxReplicas, scalingMaxReplicas-1)
-		})
-		Context(fmt.Sprintf("bigger jump %d->%d", scalingMaxReplicas-1, scalingMinReplicas), func() {
-			scaleStep(scalingMaxReplicas-1, scalingMinReplicas)
-		})
-	})
+	scaleStepContext("Scale-in", scalingMaxReplicas, scalingMaxReplicas-1)
+	scaleStepContext("Scale-in", scalingMaxReplicas-1, scalingMinReplicas)
 })

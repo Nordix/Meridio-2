@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -23,7 +22,6 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
-	"time"
 
 	"github.com/nordix/meridio-2/test/utils"
 	. "github.com/onsi/ginkgo/v2"
@@ -90,9 +88,12 @@ func nonDefaultLBPod() (string, error) {
 	return utils.Run(cmd)
 }
 
-var _ = Describe("Non-Default BGP Routes", Label("ipv4", "non-default-bgp"), Ordered, func() {
-	SetDefaultEventuallyTimeout(2 * time.Minute)
-	SetDefaultEventuallyPollingInterval(2 * time.Second)
+var _ = Describe("Non-Default BGP Routes", Label(labelSuiteNonDefaultBGP, labelIPv4), Ordered, func() {
+	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+		Namespace:   nonDefaultNamespace,
+		Gateways:    map[string][]string{nonDefaultGateway: {"dg-m1"}},
+		TargetLabel: "app=target-m",
+	})
 
 	var pod string
 
@@ -106,18 +107,17 @@ var _ = Describe("Non-Default BGP Routes", Label("ipv4", "non-default-bgp"), Ord
 		}).Should(Succeed())
 	})
 
-	Context("deployment", func() {
+	Context("Deployment", func() {
+		It("should have the Gateway Accepted", func() {
+			e2eutils.ExpectGatewayCondition(nonDefaultNamespace, nonDefaultGateway, "Accepted")
+		})
+
 		It("should have the Gateway Programmed", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", nonDefaultGateway, "-n", nonDefaultNamespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Programmed')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
+			e2eutils.ExpectGatewayCondition(nonDefaultNamespace, nonDefaultGateway, "Programmed")
 		})
 
 		It("should have the BGP session Established on the router", func() {
+			By("reading the BGP session state from BIRD on the LB Pod")
 			Eventually(func(g Gomega) {
 				cmd := exec.Command("kubectl", "exec", "-n", nonDefaultNamespace, pod,
 					"-c", nonDefaultRouterContainer, "--",
@@ -130,8 +130,9 @@ var _ = Describe("Non-Default BGP Routes", Label("ipv4", "non-default-bgp"), Ord
 		})
 	})
 
-	Context("non-default route acceptance", func() {
+	Context("Non-default route", func() {
 		It("should accept the non-default prefix into BIRD as a BGP-learned route", func() {
+			By("reading the non-default prefix from the BIRD route table")
 			Eventually(func(g Gomega) {
 				out, err := e2eutils.RouterBirdcShowRoute(nonDefaultNamespace, pod, nonDefaultPrefix)
 				g.Expect(err).NotTo(HaveOccurred())
@@ -146,6 +147,7 @@ var _ = Describe("Non-Default BGP Routes", Label("ipv4", "non-default-bgp"), Ord
 		})
 
 		It("should install the non-default prefix into the kernel breakout table", func() {
+			By("reading the non-default prefix from the kernel breakout table")
 			Eventually(func(g Gomega) {
 				out, err := e2eutils.RouterKernelTableRoute(nonDefaultNamespace, pod, nonDefaultKernelTable, nonDefaultPrefix)
 				g.Expect(err).NotTo(HaveOccurred())
@@ -159,8 +161,9 @@ var _ = Describe("Non-Default BGP Routes", Label("ipv4", "non-default-bgp"), Ord
 		})
 	})
 
-	Context("default route coexistence", func() {
+	Context("Default route", func() {
 		It("should still accept the default route from the same peer", func() {
+			By("reading the default route from the BIRD route table")
 			Eventually(func(g Gomega) {
 				out, err := e2eutils.RouterBirdcShowRoute(nonDefaultNamespace, pod, defaultPrefix)
 				g.Expect(err).NotTo(HaveOccurred())
@@ -172,6 +175,7 @@ var _ = Describe("Non-Default BGP Routes", Label("ipv4", "non-default-bgp"), Ord
 		})
 
 		It("should install the default route into the kernel breakout table", func() {
+			By("reading the default route from the kernel breakout table")
 			Eventually(func(g Gomega) {
 				out, err := e2eutils.RouterKernelTableRoute(nonDefaultNamespace, pod, nonDefaultKernelTable, defaultPrefix)
 				g.Expect(err).NotTo(HaveOccurred())

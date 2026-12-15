@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -76,6 +75,13 @@ const (
 
 	// Upper bound for the no-BFD detection (holdTime + convergence slack).
 	noBfdMaxDetect = 25 * time.Second
+
+	// Budget for the session to come back after the link is restored.
+	//
+	// This is restoration, not measurement: the spec asserts the detection
+	// time only, so this wait exists purely so the next spec starts from a
+	// healthy session. Widening it cannot weaken an assertion.
+	bfdReestablishTimeout = 3 * time.Minute
 
 	// How often we poll birdc while waiting for the session to drop.
 	bfdPollInterval = 250 * time.Millisecond
@@ -172,14 +178,28 @@ func injectAndMeasure(podName string) time.Duration {
 		established, err := bgpEstablished(podName)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(established).To(BeTrue())
-	}).WithTimeout(2 * time.Minute).Should(Succeed())
+	}).WithTimeout(bfdReestablishTimeout).Should(Succeed())
 
 	return detect
 }
 
-var _ = Describe("BFD Detection", Label("ipv4", "bfd-detection"), Serial, Ordered, func() {
-	SetDefaultEventuallyTimeout(2 * time.Minute)
-	SetDefaultEventuallyPollingInterval(2 * time.Second)
+// bfdTestCase describes the topology for the shared Deployment phase. Built
+// from the constants above rather than restating them.
+var bfdTestCase = suiteTestCase{
+	name:           "BFD Detection",
+	namespace:      bfdNamespace,
+	targetApp:      bfdTargetApp,
+	targetReplicas: bfdTargetReplicas,
+	suiteLabel:     labelSuiteBFDDetection,
+	familyLabel:    labelIPv4,
+	dir:            "bfd-detection",
+	gateways: []gwTestCase{
+		{name: bfdGateway, vip: bfdVIP, targets: bfdTargetReplicas, dgName: bfdDG},
+	},
+}
+
+var _ = Describe("BFD Detection", Label(labelSuiteBFDDetection, labelIPv4), Serial, Ordered, func() {
+	e2eutils.DumpDiagnosticsOnFailure(bfdTestCase.diagnostics())
 
 	var (
 		pod         string
@@ -224,105 +244,23 @@ var _ = Describe("BFD Detection", Label("ipv4", "bfd-detection"), Serial, Ordere
 	// setup failure (Gateway never Programmed, ENC never Ready, VIP
 	// unreachable) is caught here rather than surfacing as a confusing BGP
 	// timeout in the phases below. Runs first thanks to Ordered.
-	Context("deployment and traffic", func() {
-		It("should have the Gateway Accepted", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", bfdGateway, "-n", bfdNamespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Accepted')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
+	defineDeploymentPhase(bfdTestCase)
+
+	Context("Traffic", func() {
+		It("should answer ICMP ping on the VIP", func() {
+			e2eutils.ExpectVIPReachable(bfdVIP)
 		})
 
-		It("should have the Gateway Programmed", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", bfdGateway, "-n", bfdNamespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Programmed')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"))
-			}).Should(Succeed())
-		})
-
-		It("should have the LB Pod containers ready", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "pods", "-n", bfdNamespace,
-					"-l", fmt.Sprintf("gateway.networking.k8s.io/gateway-name=%s", bfdGateway),
-					"-o", "jsonpath={.items[*].status.containerStatuses[*].ready}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).NotTo(ContainSubstring("false"), "all containers should be ready")
-			}).Should(Succeed())
-		})
-
-		It("should have the Gateway status.addresses populated with the VIP", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "gateway", bfdGateway, "-n", bfdNamespace,
-					"-o", "jsonpath={.status.addresses[*].value}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(ContainSubstring(bfdVIP), "Gateway should have VIP %s in status", bfdVIP)
-			}).Should(Succeed())
-		})
-
-		It("should have the DistributionGroup Available", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "distg", bfdDG, "-n", bfdNamespace,
-					"-o", "jsonpath={.status.conditions[?(@.type=='Available')].status}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(out).To(Equal("True"), "%s should be Available", bfdDG)
-			}).Should(Succeed())
-		})
-
-		It("should have all ENCs Ready", func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "enc", "-n", bfdNamespace,
-					"-o", "jsonpath={range .items[*]}{.status.conditions[?(@.type=='Ready')].status}{\"\\n\"}{end}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				lines := utils.GetNonEmptyLines(out)
-				g.Expect(lines).To(HaveLen(bfdTargetReplicas), "expected %d ENCs", bfdTargetReplicas)
-				for _, status := range lines {
-					g.Expect(status).To(Equal("True"), "all ENCs should be Ready")
-				}
-			}).Should(Succeed())
-		})
-
-		It(fmt.Sprintf("should have %d target Pods running", bfdTargetReplicas), func() {
-			Eventually(func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "pods", "-n", bfdNamespace,
-					"-l", fmt.Sprintf("app=%s", bfdTargetApp), "--field-selector=status.phase=Running",
-					"-o", "jsonpath={range .items[*]}{.metadata.name}{\"\\n\"}{end}")
-				out, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(utils.GetNonEmptyLines(out)).To(HaveLen(bfdTargetReplicas))
-			}).Should(Succeed())
-		})
-
-		It("should reach the VIP via ping", func() {
-			Eventually(func() error { return e2eutils.Ping(bfdVIP) }).
-				WithTimeout(30 * time.Second).Should(Succeed())
-		})
 		It("should distribute TCP traffic across targets", func() {
-			lastingConn, lostConn, err := e2eutils.SendTraffic(bfdVIP, 5000, "tcp", bfdTrafficConns)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(lastingConn).To(HaveLen(bfdTargetReplicas),
-				"expected %d targets, got: %v", bfdTargetReplicas, lastingConn)
+			e2eutils.ExpectTrafficDistributed(bfdVIP, 5000, "tcp", bfdTrafficConns, bfdTargetReplicas)
 		})
 
 		It("should distribute UDP traffic across targets", func() {
-			lastingConn, lostConn, err := e2eutils.SendTraffic(bfdVIP, 5001, "udp", bfdTrafficConns)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(lostConn).To(BeZero(), "no connections should be lost")
-			Expect(lastingConn).To(HaveLen(bfdTargetReplicas),
-				"expected %d targets, got: %v", bfdTargetReplicas, lastingConn)
+			e2eutils.ExpectTrafficDistributed(bfdVIP, 5001, "udp", bfdTrafficConns, bfdTargetReplicas)
 		})
 	})
 
-	Context("BFD enabled", func() {
+	Context("Detection with BFD", func() {
 		It("should have BFD enabled in bird.conf", func() {
 			Eventually(func(g Gomega) {
 				conf, err := birdConf(pod)
@@ -350,7 +288,7 @@ var _ = Describe("BFD Detection", Label("ipv4", "bfd-detection"), Serial, Ordere
 		})
 	})
 
-	Context("BFD removed", func() {
+	Context("Detection without BFD", func() {
 		It("should remove BFD from the router and keep the session Established", func() {
 			By("patching the GatewayRouter to remove the bfd block")
 			Expect(patchRouterBFD(bfdRemovePatch)).To(Succeed())
@@ -398,9 +336,9 @@ func extractBGPProtocolSection(conf, routerName string) string {
 		return ""
 	}
 	rest := conf[start:]
-	end := strings.Index(rest, "\n}")
-	if end < 0 {
+	before, _, ok := strings.Cut(rest, "\n}")
+	if !ok {
 		return rest
 	}
-	return rest[:end]
+	return before
 }

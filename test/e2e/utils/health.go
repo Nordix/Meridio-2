@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -29,6 +28,10 @@ import (
 
 	"github.com/nordix/meridio-2/test/utils"
 )
+
+// conditionTrue is the value kubectl prints for a True status condition via
+// jsonpath.
+const conditionTrue = "True"
 
 // birdSocketPath is the BIRD control socket path inside the router container,
 // matching the mount configured in config/templates/lb-deployment.yaml.
@@ -134,7 +137,7 @@ func gatewayConditionTrue(namespace, gatewayName, conditionType string) (bool, e
 	if err != nil {
 		return false, err
 	}
-	return strings.TrimSpace(out) == "True", nil
+	return strings.TrimSpace(out) == conditionTrue, nil
 }
 
 // lbPodsReadyCount returns how many LB Pods for the given gateway have all

@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -45,7 +44,7 @@ import (
 // route-m1's destinationPorts to ["any"] and restores the baseline
 // (["5000-5001"]) in DeferCleanup, so it neither depends on nor perturbs the
 // other ipv4 specs. Serial ensures it does not run concurrently with them.
-var _ = Describe("Any Port Conversion", Label("ipv4"), Serial, Ordered, func() {
+var _ = Describe("Any Port Conversion", Label(labelSuiteAnyPort, labelIPv4), Serial, Ordered, func() {
 	const (
 		namespace = "e2e-ipv4-simple"
 		routeName = "route-m1"
@@ -68,18 +67,19 @@ var _ = Describe("Any Port Conversion", Label("ipv4"), Serial, Ordered, func() {
 		return err
 	}
 
+	e2eutils.DumpDiagnosticsOnFailure(e2eutils.DataPlaneDiagnostics{
+		Namespace:   namespace,
+		Gateways:    map[string][]string{"gw-m1": {dgName}},
+		TargetLabel: "app=target-m",
+	})
+
 	BeforeAll(func() {
 		By("verifying the VIP is reachable before the test")
 		Eventually(func() error { return e2eutils.Ping(vip) }).
 			WithTimeout(30 * time.Second).WithPolling(2 * time.Second).Should(Succeed())
 
 		By("waiting for the DistributionGroup to be Available")
-		Eventually(func(g Gomega) {
-			out, err := utils.Run(exec.Command("kubectl", "get", "distg", dgName, "-n", namespace,
-				"-o", "jsonpath={.status.conditions[?(@.type=='Available')].status}"))
-			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(out).To(Equal("True"), "%s should be Available", dgName)
-		}).WithTimeout(120 * time.Second).WithPolling(2 * time.Second).Should(Succeed())
+		e2eutils.ExpectDistributionGroupsAvailable(namespace, dgName)
 
 		// Always restore the baseline destinationPorts so later specs see the
 		// original route, even if an assertion below fails mid-sequence.
@@ -89,7 +89,7 @@ var _ = Describe("Any Port Conversion", Label("ipv4"), Serial, Ordered, func() {
 		})
 	})
 
-	It("programs a working all-ports match when destinationPorts is \"any\"", func() {
+	It("should program a working all-ports match when destinationPorts is \"any\"", func() {
 		By(`patching route-m1 destinationPorts to ["any"]`)
 		Expect(patchDestinationPorts(`["any"]`)).To(Succeed())
 
@@ -103,8 +103,7 @@ var _ = Describe("Any Port Conversion", Label("ipv4"), Serial, Ordered, func() {
 			lastingConn, lostConn, err := e2eutils.SendTraffic(vip, tcpPort, "tcp", 100)
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(lostConn).To(BeZero(), "no connections should be lost with an \"any\" port match")
-			g.Expect(len(lastingConn)).To(BeNumerically(">", 0),
-				"traffic should be served by at least one target (got: %v)", lastingConn)
+			g.Expect(lastingConn).ToNot(BeEmpty(), "traffic should be served by at least one target (got: %v)", lastingConn)
 		}).WithTimeout(60 * time.Second).WithPolling(3 * time.Second).Should(Succeed())
 	})
 })

@@ -1,5 +1,4 @@
 //go:build e2e
-// +build e2e
 
 /*
 Copyright (c) 2026 OpenInfra Foundation Europe. All rights reserved.
@@ -60,7 +59,7 @@ func IsPodReady(namespace, podName string) bool {
 	if err != nil {
 		return false
 	}
-	return strings.TrimSpace(out) == "True"
+	return strings.TrimSpace(out) == conditionTrue
 }
 
 // GetPodNode returns the node name a Pod is scheduled on (.spec.nodeName),
