@@ -553,18 +553,11 @@ The Gateway controller runs in the controller-manager process. The flags below
 are specific to it; the process-wide flags are documented in
 [controller-manager.md](controller-manager.md).
 
-**`--controller-name`**: 
-- Used to match GatewayClass.spec.controllerName
-- Default: `meridio-2.nordix.org/gateway-controller`
-
-**`--template-path`**:
-- Path to template directory containing `lb-deployment.yaml`
-- Default: `/templates`
-
-**`--lb-service-account`**:
-- ServiceAccount name for LB Deployment pods
-- Default: `stateless-load-balancer`
-- Injected by Kustomize replacement (handles namePrefix)
+| Flag | Env Var | Default | Description |
+|------|---------|---------|-------------|
+| `--controller-name` | `MERIDIO_CONTROLLER_NAME` | `meridio-2.nordix.org/gateway-controller` | Used to match `GatewayClass.spec.controllerName` |
+| `--template-path` | `MERIDIO_TEMPLATE_PATH` | `/templates` | Path to the template directory containing `lb-deployment.yaml` |
+| `--lb-service-account` | `MERIDIO_LB_SERVICE_ACCOUNT` | `stateless-load-balancer` | ServiceAccount name for the LB Deployment Pods. Injected by a Kustomize replacement (handles `namePrefix`). |
 
 ## Testing
 
