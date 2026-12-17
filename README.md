@@ -147,12 +147,9 @@ it fits:
   subnet, and a backend Pod keeps a consistent identity across both families.
 
 ### Prerequisites
-- Kubernetes 1.31+ (CEL CIDR/IP validation used in CRD rules requires 1.31+)
-- cert-manager (for webhook certificates)
-- Multus CNI for secondary networking
-- CNI plugins (MACVLAN, and optionally tuning/dummy)
-- Whereabouts IPAM for IP allocation
-  
+
+See [docs/PREREQUISITES.md](docs/PREREQUISITES.md).
+
 ## Documentation
 
 ### Controllers
@@ -165,6 +162,7 @@ it fits:
 * [EndpointNetworkConfiguration](docs/controllers/endpointnetworkconfiguration.md)
 
 ### Operations
+* [Prerequisites](docs/PREREQUISITES.md)
 * [Constraints and limitations](docs/operations/constraints-and-limitations.md)
 * [Troubleshooting](docs/operations/troubleshooting.md)
 * [Scale tuning](docs/operations/scale-tuning.md)

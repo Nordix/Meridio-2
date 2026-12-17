@@ -129,7 +129,9 @@ The implicit consequence is that an "invalid" direct `parentRef` is silently ign
 
 ### Minimum Kubernetes version 1.31 *(architectural constraint)*
 
-Required by CEL CIDR/IP validation libraries used in CRD validation rules (`isCIDR()`, `cidr().prefixLength()`, `ip().family()`). Some CEL validations have been temporarily removed to allow running on older Kubernetes versions where test environments with 1.31+ were not available. This is a temporary workaround — the full CEL validations must be restored for production use.
+Required by CEL CIDR/IP validation libraries used in CRD validation rules (`isCIDR()`, `cidr().prefixLength()`, `ip().family()`). On Kubernetes 1.30 the API server rejects four of the six CRDs because it does not know these functions.
+
+See [Prerequisites](../PREREQUISITES.md) for the other software and version requirements.
 
 ### Upgrades not verified
 

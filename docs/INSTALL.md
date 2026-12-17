@@ -54,6 +54,9 @@ make -C test/e2e deploy-ipv4-simple
 | [kubectl](https://kubernetes.io/docs/tasks/tools/) | matching Kubernetes 1.31 |
 | `make`, `go` | to drive the harness and build the DCGW image |
 
+For the full list of software Meridio-2 needs, with versions and required
+features (node kernel, Pod capabilities), see [PREREQUISITES.md](PREREQUISITES.md).
+
 The in-cluster dependencies (Multus v4.1.2, CNI plugins, Whereabouts v0.8.0,
 cert-manager v1.16.2, Gateway API v1.5.0 CRDs) are installed for you by the
 harness's `cluster` target, which every e2e deploy target runs first; you do not
