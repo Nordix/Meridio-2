@@ -566,7 +566,7 @@ spec:
   listeners:
     - name: all
       protocol: ALL
-      port: 0
+      port: 1
 ---
 apiVersion: meridio-2.nordix.org/v1alpha1
 kind: DistributionGroup
@@ -729,6 +729,9 @@ Deploy to cluster and verify:
 ## Configuration
 
 ### Controller Flags
+
+The DistributionGroup controller runs in the controller-manager process; its
+process-wide flags are documented in [controller-manager.md](controller-manager.md).
 
 **`--namespace`**: Limit to single namespace (empty = all namespaces)
 

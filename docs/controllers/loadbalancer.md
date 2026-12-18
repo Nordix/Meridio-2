@@ -332,13 +332,17 @@ Contiguous packing: ranges are sized by actual `maxTargets` per DG (not a fixed 
 ### Example
 
 ```
-DG-1 (maxTargets=32):  offset=5000, fwmarks 5000–5031
-DG-2 (maxTargets=100): offset=5032, fwmarks 5032–5131
-DG-3 (maxTargets=32):  offset=5132, fwmarks 5132–5163
+DG-1 (maxTargets=32):  offset=5002, fwmarks 5002-5033
+DG-2 (maxTargets=100): offset=5034, fwmarks 5034-5133
+DG-3 (maxTargets=32):  offset=5134, fwmarks 5134-5165
 
-If DG-2 is deleted: offset range 5032–5131 becomes available
-New DG-4 (maxTargets=50): offset=5032, fwmarks 5032–5081 (reuses freed space)
+If DG-2 is deleted: offset range 5034-5133 becomes available
+New DG-4 (maxTargets=50): offset=5034, fwmarks 5034-5083 (reuses freed space)
 ```
+
+(Allocation starts at `fwmarkBase+2` = 5002; `fwmarkBase+0`/`+1` = 5000/5001 are
+reserved for the nolb/notargets drop-accounting marks and are never used as
+instance offsets.)
 
 ## Target Management
 
@@ -744,6 +748,7 @@ The `stateless-load-balancer` binary accepts the following flags:
 | `--gateway-namespace` | `MERIDIO_GATEWAY_NAMESPACE` | *(required)* | Namespace of the Gateway |
 | `--pod-ips` | `POD_IPS` | *(required)* | Pod IPs (downward API `status.podIPs`), comma-separated. The first entry identifies the primary interface for the primary egress guard. |
 | `--nfqueue` | `MERIDIO_NFQUEUE` | `"0:3"` | Netfilter queue range used by NFQLB |
+| `--fwmark-base` | `MERIDIO_FWMARK_BASE` | `5000` | Base fwmark for packet marking and policy routing. Layout: `+0`=no-flow drop, `+1`=no-targets drop, `+2..`=per-target marks (see [Offset Allocation](#offset-allocation)). Must be `>= 1` (fwmark 0 means "no mark"); all fwmarks are subject to the hard upper limit of `100000`. |
 | `--readiness-dir` | `MERIDIO_READINESS_DIR` | `/var/run/meridio` | Directory where LB readiness files are written. Empty string disables readiness signaling. |
 | `--health-probe-bind-address` | `MERIDIO_PROBE_ADDR` | `:8081` | Address the health/ready probe endpoint binds to |
 | `--log-level` | `MERIDIO_LOG_LEVEL` | `info` | Log level (`debug`, `info`, `warn`, `error`) |
@@ -754,6 +759,8 @@ The `stateless-load-balancer` binary accepts the following flags:
 | `--metrics-cert-path` | `MERIDIO_METRICS_CERT_PATH` | `""` | Directory containing the metrics server TLS certificate |
 | `--metrics-cert-name` | `MERIDIO_METRICS_CERT_NAME` | `tls.crt` | Filename of the metrics server certificate |
 | `--metrics-cert-key` | `MERIDIO_METRICS_CERT_KEY` | `tls.key` | Filename of the metrics server private key |
+| `--metrics-prefix` | `MERIDIO_METRICS_PREFIX` | `meridio_2` | Prefix for custom metric names. Lowercase letter first, then lowercase letters/digits/underscores; max 10 chars. |
+| `--metrics-collect-timeout` | `MERIDIO_METRICS_COLLECT_TIMEOUT` | `5s` | Time limit for the nfqlb reads (flow-list/show) during one scrape. Only the nfqlb collector uses it. Keep below Prometheus's `scrape_timeout` (default 10s). |
 | `--enable-http2` | `MERIDIO_ENABLE_HTTP2` | `false` | Enable HTTP/2 for metrics and webhook servers |
 | `--cache-sync-timeout` | `MERIDIO_CACHE_SYNC_TIMEOUT` | `2m` | Time limit for the initial informer cache sync. Raise for large deployments — see [Scale Tuning](../operations/scale-tuning.md). `0` falls back to the controller-runtime default (2m). |
 | `--kube-api-qps` | `MERIDIO_KUBE_API_QPS` | `-1` (disabled) | Sustained client-side request rate towards the API server. Passed through to client-go's [`rest.Config.QPS`](https://pkg.go.dev/k8s.io/client-go/rest#Config). Values `<= 0` disable client-side rate limiting, relying on server-side API Priority and Fairness. Not a remedy for a slow cache sync — see [Scale Tuning](../operations/scale-tuning.md). |
@@ -761,12 +768,12 @@ The `stateless-load-balancer` binary accepts the following flags:
 
 ### NFQLB Internal Defaults
 
-The following NFQLB parameters are compiled-in defaults (not currently exposed as CLI flags):
+The following NFQLB parameters are compiled-in defaults (not exposed as CLI flags):
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | Queue length | `1024` | Netfilter queue packet buffer length |
-| Starting offset | `5000` | Starting fwmark offset to avoid collisions with existing routing tables |
+| Starting offset | `5002` | First fwmark used for instance/target allocation = `--fwmark-base` + 2 (`startingOffset()`) |
 | Max targets (nfqlb internal) | `100` | nfqlb package default; overridden by `DefaultMaglevMaxEndpoints` (102) from DG API |
 | Maglev M multiplier | `100` | Maglev hash table size = maxTargets × 100 |
 | Max offset | `100000` | Upper bound for fwmark allocation range |
