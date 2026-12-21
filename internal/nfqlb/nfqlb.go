@@ -113,7 +113,12 @@ func (nfqlb *NFQueueLoadBalancer) startingOffset() int {
 
 // Start nfqlb process in 'flowlb' mode supporting multiple shared mem lbs at once
 // https://github.com/Nordix/nfqueue-loadbalancer/blob/1.1.4/src/nfqlb/cmdFlowLb.c#L238
-// (Returned context gets cancelled when nfqlb process stops for whatever reason)
+//
+// Blocks until the nfqlb process exits or ctx is cancelled. Returns nil only if
+// ctx was cancelled (deliberate shutdown). Any other termination, including a
+// clean exit(0), is returned as an error, so the caller can treat a dead
+// dataplane as fatal (cmd/stateless-load-balancer/cmd/run.go cancels its
+// context and the container is restarted).
 //
 // Note:
 // nfqlb process is supposed to run while the load-balancer container
@@ -140,11 +145,21 @@ func (nfqlb *NFQueueLoadBalancer) Start(ctx context.Context) error {
 	)
 
 	stdoutStderr, err := cmd.CombinedOutput()
-	if err != nil && !errors.Is(err, context.Cause(ctx)) {
+
+	// flowlb is expected to stop only through ctx cancellation. Check ctx.Err()
+	// rather than comparing err against context.Cause(ctx): on cancellation
+	// exec.CommandContext kills the process, so err is an *exec.ExitError
+	// ("signal: killed") and never matches the context's error.
+	if ctx.Err() != nil {
+		return nil
+	}
+	if err != nil {
 		return fmt.Errorf("failed starting nfqlb with flowlb ; %w; %s", err, stdoutStderr)
 	}
 
-	return nil
+	// A clean exit still leaves the dataplane gone and `running` permanently
+	// false: every later AddInstance would fail while the container stays up.
+	return fmt.Errorf("nfqlb flowlb exited unexpectedly with status 0 ; %s", stdoutStderr)
 }
 
 // flowList runs the nfqlb flow-list commands and returns the output.

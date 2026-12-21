@@ -440,3 +440,51 @@ var _ = Describe("AddInstance maxTargets validation", func() {
 				"exhaustion, not an invalid request")
 	})
 })
+
+var _ = Describe("Start", func() {
+	// /bin/true and /bin/false ignore the flowlb arguments, standing in for an
+	// nfqlb daemon that terminates on its own with status 0 or 1.
+	It("reports a clean exit of the daemon as an error", func() {
+		lb, err := New(WithNFQLBPath("/bin/true"))
+		Expect(err).ToNot(HaveOccurred())
+
+		err = lb.Start(context.Background())
+		Expect(err).To(HaveOccurred(),
+			"a clean exit leaves no dataplane behind and must not look like success")
+		Expect(lb.running.Load()).To(BeFalse())
+	})
+
+	It("reports a failed exit of the daemon as an error", func() {
+		lb, err := New(WithNFQLBPath("/bin/false"))
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(lb.Start(context.Background())).ToNot(Succeed())
+	})
+
+	It("returns nil when ctx is cancelled", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		// Blocks until killed, standing in for a healthy daemon. A script is
+		// needed so the fixed flowlb arguments are ignored; `sleep` alone would
+		// reject them and exit before the cancellation is exercised.
+		script := filepath.Join(GinkgoT().TempDir(), "block.sh")
+		Expect(os.WriteFile(script, []byte("#!/bin/sh\nexec sleep 100\n"), 0o755)).To(Succeed())
+
+		lb, err := New(WithNFQLBPath(script))
+		Expect(err).ToNot(HaveOccurred())
+
+		done := make(chan error, 1)
+		go func() { done <- lb.Start(ctx) }()
+
+		Eventually(lb.running.Load).Should(BeTrue())
+		Consistently(done, "200ms").ShouldNot(Receive(),
+			"the daemon must still be running when ctx is cancelled")
+		cancel()
+
+		var startErr error
+		Eventually(done, "5s").Should(Receive(&startErr))
+		Expect(startErr).ToNot(HaveOccurred(),
+			"a deliberate shutdown via ctx cancellation is not a failure")
+	})
+})
