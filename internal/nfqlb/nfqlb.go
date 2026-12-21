@@ -117,8 +117,8 @@ func (nfqlb *NFQueueLoadBalancer) startingOffset() int {
 // Blocks until the nfqlb process exits or ctx is cancelled. Returns nil only if
 // ctx was cancelled (deliberate shutdown). Any other termination, including a
 // clean exit(0), is returned as an error, so the caller can treat a dead
-// dataplane as fatal (cmd/stateless-load-balancer/cmd/run.go cancels its
-// context and the container is restarted).
+// dataplane as fatal (cmd/stateless-load-balancer/cmd/run.go then exits with
+// an error and the container is restarted).
 //
 // Note:
 // nfqlb process is supposed to run while the load-balancer container
@@ -154,12 +154,16 @@ func (nfqlb *NFQueueLoadBalancer) Start(ctx context.Context) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("failed starting nfqlb with flowlb ; %w; %s", err, stdoutStderr)
+		// Covers a failure at startup as well as a crash or kill mid-run
+		// (an OOM kill shows up as "signal: killed").
+		return fmt.Errorf("nfqlb flowlb terminated ; %w; %s", err, stdoutStderr)
 	}
 
-	// A clean exit still leaves the dataplane gone and `running` permanently
-	// false: every later AddInstance would fail while the container stays up.
-	return fmt.Errorf("nfqlb flowlb exited unexpectedly with status 0 ; %s", stdoutStderr)
+	// Defence in depth: flowlb 1.2.0 never exits 0 (nfqueueRun loops forever
+	// and every error path calls exit(EXIT_FAILURE)). If a future version did,
+	// the dataplane would be gone and `running` permanently false, so it must
+	// not look like success.
+	return fmt.Errorf("nfqlb flowlb terminated with exit status 0 ; %s", stdoutStderr)
 }
 
 // flowList runs the nfqlb flow-list commands and returns the output.
