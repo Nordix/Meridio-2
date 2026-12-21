@@ -19,6 +19,7 @@ package cmd
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 
@@ -159,23 +160,8 @@ func runLoadBalancer(cfg *config.LoadBalancerConfig) error {
 		return err
 	}
 
-	// NFQLB lifecycle: if the process fails, cancel context to crash the container.
-	// Kubernetes will restart via CrashLoopBackOff. A running LB Pod with dead NFQLB
-	// would black-hole traffic since the ENC controller includes it in next-hop lists.
 	// ctrl.SetupSignalHandler() provides OS signal handling (SIGTERM/SIGINT).
-	ctx, cancel := context.WithCancelCause(ctrl.SetupSignalHandler())
-	defer cancel(nil)
-
-	go func() {
-		setupLog.Info("Starting NFQLB process")
-		err := nfqlbInstance.Start(ctx)
-		if err != nil && ctx.Err() == nil {
-			setupLog.Error(err, "NFQLB process failed")
-			cancel(fmt.Errorf("NFQLB process failed: %w", err))
-		} else {
-			setupLog.Info("NFQLB process terminated", "error", err)
-		}
-	}()
+	ctx := ctrl.SetupSignalHandler()
 
 	// Metrics options
 	metricsServerOptions := metricsserver.Options{
@@ -270,15 +256,43 @@ func runLoadBalancer(cfg *config.LoadBalancerConfig) error {
 	}
 
 	setupLog.Info("starting manager", "gateway", cfg.GatewayName, "namespace", cfg.GatewayNamespace)
-	if err := mgr.Start(ctx); err != nil {
-		// Check if the manager stopped because NFQLB crashed
-		if cause := context.Cause(ctx); cause != nil {
-			return cause
-		}
-		setupLog.Error(err, "problem running manager")
-		return err
-	}
+	return runUntilFailure(ctx, nfqlbInstance.Start, mgr.Start)
+}
 
+// runUntilFailure runs the NFQLB process and the manager until either stops.
+//
+// If NFQLB fails, the manager is stopped and the NFQLB error is returned, so the
+// process exits non-zero and Kubernetes restarts the container. A running LB Pod
+// with a dead NFQLB would black-hole traffic, since the ENC controller keeps it
+// in the next-hop lists. A cancelled parent (SIGTERM/SIGINT) returns nil.
+//
+// The cause has to be checked whatever startManager returned: controller-runtime's
+// manager returns nil when its context is cancelled, so the NFQLB error would
+// otherwise be lost and the container would exit 0 ("Completed").
+func runUntilFailure(parent context.Context, startNFQLB, startManager func(context.Context) error) error {
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+
+	go func() {
+		setupLog.Info("Starting NFQLB process")
+		err := startNFQLB(ctx)
+		if err != nil && ctx.Err() == nil {
+			setupLog.Error(err, "NFQLB process failed")
+			cancel(fmt.Errorf("NFQLB process failed: %w", err))
+			return
+		}
+		setupLog.Info("NFQLB process terminated", "error", err)
+	}()
+
+	mgrErr := startManager(ctx)
+
+	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+		return cause
+	}
+	if mgrErr != nil {
+		setupLog.Error(mgrErr, "problem running manager")
+		return mgrErr
+	}
 	return nil
 }
 
