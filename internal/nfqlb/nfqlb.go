@@ -124,6 +124,16 @@ func (nfqlb *NFQueueLoadBalancer) Start(ctx context.Context) error {
 		nfqlb.logger.Error(err, "failed to cleanup stale rules at startup")
 	}
 
+	// Remove instance shm segments from a previous instance (container restart).
+	// Must stay before running is set: see removeStaleShm.
+	removed, err := nfqlb.removeStaleShm()
+	if len(removed) > 0 {
+		nfqlb.logger.Info("removed stale shm segments at startup", "segments", removed)
+	}
+	if err != nil {
+		nfqlb.logger.Error(err, "failed to remove stale shm segments at startup")
+	}
+
 	nfqlb.running.Store(true)
 	defer nfqlb.running.Store(false)
 
@@ -321,6 +331,10 @@ func (nfqlb *NFQueueLoadBalancer) AddInstance(ctx context.Context,
 	if err := validateName(name); err != nil {
 		return nil, fmt.Errorf("invalid instance name: %w", err)
 	}
+	if len(shmName(name)) > maxShmNameLen {
+		return nil, fmt.Errorf("invalid instance name: %q is too long: its shm segment name %q exceeds %d characters",
+			name, shmName(name), maxShmNameLen)
+	}
 
 	ctrl.LoggerFrom(ctx).Info("nfqlb: add instance", "instance", name)
 
@@ -353,7 +367,7 @@ func (nfqlb *NFQueueLoadBalancer) AddInstance(ctx context.Context,
 		nfqlb.nfqlbPath,
 		"init",
 		fmt.Sprintf("--ownfw=%d", ownfw),
-		fmt.Sprintf("--shm=%s", nfqlbInstance.name),
+		fmt.Sprintf("--shm=%s", nfqlbInstance.shmName()),
 		fmt.Sprintf("--M=%d", nfqlbInstance.getM()),
 		fmt.Sprintf("--N=%d", nfqlbInstance.maxTargets),
 	)
@@ -409,7 +423,8 @@ func (nfqlb *NFQueueLoadBalancer) DeleteInstance(ctx context.Context, name strin
 		errs = append(errs, fmt.Errorf("list flows: %w", err))
 	} else {
 		for _, flow := range flows {
-			if flow.ServerName == name {
+			// flow-list reports the flow's target shm segment as user_ref.
+			if flow.ServerName == nfqlbInstance.shmName() {
 				if err := nfqlbInstance.DeleteFlow(ctx, flow); err != nil {
 					errs = append(errs, fmt.Errorf("delete flow %s: %w", flow.GetName(), err))
 				}
@@ -429,7 +444,7 @@ func (nfqlb *NFQueueLoadBalancer) DeleteInstance(ctx context.Context, name strin
 		ctx,
 		nfqlb.nfqlbPath,
 		"delete",
-		fmt.Sprintf("--shm=%s", name),
+		fmt.Sprintf("--shm=%s", nfqlbInstance.shmName()),
 	)
 
 	stdoutStderr, err := cmd.CombinedOutput()
@@ -457,7 +472,7 @@ func (s *Instance) AddFlow(ctx context.Context, flowToAdd Flow) error {
 	args := []string{
 		"flow-set",
 		fmt.Sprintf("--name=%s", flowToAdd.GetName()),
-		fmt.Sprintf("--target=%s", s.name),
+		fmt.Sprintf("--target=%s", s.shmName()),
 		fmt.Sprintf("--prio=%d", flowToAdd.GetPriority()),
 		fmt.Sprintf("--protocols=%s", strings.Join(flowToAdd.GetProtocols(), ",")),
 	}
@@ -593,7 +608,7 @@ func (s *Instance) AddTarget(ctx context.Context, ips []string, identifier int) 
 	var output []byte
 	output, err = s.doExec(ctx, "activate",
 		fmt.Sprintf("--index=%d", identifier),
-		fmt.Sprintf("--shm=%s", s.name),
+		fmt.Sprintf("--shm=%s", s.shmName()),
 		strconv.Itoa(identifier+s.offset),
 	)
 	if err != nil {
@@ -670,7 +685,7 @@ func (s *Instance) deleteTargetNoLock(ctx context.Context, identifier int) (err 
 	var output []byte
 	output, err = s.doExec(ctx, "deactivate",
 		fmt.Sprintf("--index=%d", identifier),
-		fmt.Sprintf("--shm=%s", s.name),
+		fmt.Sprintf("--shm=%s", s.shmName()),
 	)
 	if err != nil {
 		err = fmt.Errorf("failed deactivating nfqlb target ; %w; %s", err, output)

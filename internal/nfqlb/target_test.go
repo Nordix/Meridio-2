@@ -93,7 +93,7 @@ var _ = Describe("Instance.AddTarget", func() {
 
 		Expect(instance.targets).To(HaveKeyWithValue(0, []string{"10.0.0.1"}))
 		Expect(executor.calls).To(HaveLen(1))
-		Expect(executor.calls[0]).To(ContainElements("activate", "--index=0", "--shm=test-instance", "5000"))
+		Expect(executor.calls[0]).To(ContainElements("activate", "--index=0", "--shm=m-test-instance", "5000"))
 		Expect(routing.created).To(ConsistOf(routeCall{5000, "10.0.0.1"}))
 	})
 
@@ -146,7 +146,7 @@ var _ = Describe("Instance.AddTarget", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		Expect(executor.calls).To(HaveLen(1))
-		Expect(executor.calls[0]).To(ContainElements("activate", "--index=0", "--shm=test-instance", "5000"))
+		Expect(executor.calls[0]).To(ContainElements("activate", "--index=0", "--shm=m-test-instance", "5000"))
 		Expect(routing.created).To(ConsistOf(
 			routeCall{5000, "192.168.100.10"},
 			routeCall{5000, "2001:db8:100::10"},

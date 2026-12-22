@@ -21,6 +21,9 @@ type nfqlbConfig struct {
 	qlength    uint
 	fwmarkBase int
 	nfqlbPath  string
+	// shmDir is the directory holding the shared-memory segments. Not
+	// configurable from outside the package; tests point it at a temp dir.
+	shmDir string
 }
 
 func newNFQLBConfig() *nfqlbConfig {
@@ -29,6 +32,7 @@ func newNFQLBConfig() *nfqlbConfig {
 		qlength:    defaultQLength,
 		fwmarkBase: DefaultFwmarkBase,
 		nfqlbPath:  nfqlbCmd,
+		shmDir:     defaultShmDir,
 	}
 }
 
