@@ -302,12 +302,14 @@ Called by `reconcileNFQLBInstance()` when a new DistributionGroup is first seen.
 
 Called from `cleanupDistributionGroup()` when a DG no longer belongs to this Gateway or is deleted.
 
-**Sequence:**
-1. Remove instance from `nfqlb.instances` map (under `nfqlb.mu`)
-2. `nfqlb delete --shm=m-<name>` — unlinks shared memory file
-3. Deactivate all targets (with policy route cleanup via `deleteTargetNoLock`)
-4. List all flows (`flow-list`) and delete those matching `user_ref == m-<name>`
-5. Uses `errors.Join` for error accumulation — all cleanup attempted regardless of individual failures
+**Sequence** (all under `nfqlb.mu`):
+1. Deactivate all targets and remove their policy routes (`deleteTargetNoLock`)
+2. List all flows (`flow-list`) and delete those matching `user_ref == m-<name>`
+3. If any target or flow step failed, return the joined errors (`errors.Join`) without unlinking the segment. The instance stays in `nfqlb.instances` and keeps its fwmark offset, so the next reconcile retries the deletion
+4. `nfqlb delete --shm=m-<name>` — unlinks the shared memory file
+5. Remove the instance from `nfqlb.instances`, which frees its offset for reuse
+
+The order matters: `nfqlb deactivate` has to map the segment, so unlinking it first would make every deactivate fail and leave the policy routes behind. Freeing the offset last stops a new DistributionGroup from getting a range that still has routes pointing at the old one's Pods.
 
 ## Offset Allocation
 
