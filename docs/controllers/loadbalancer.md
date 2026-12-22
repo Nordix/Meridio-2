@@ -25,8 +25,10 @@ nfqlb flowlb --queue=0:3 --qlength=1024 --promiscuous_ping
 This single process manages **multiple shared-memory LB instances** (one per DistributionGroup). Each instance is a shared memory region, not a separate process:
 
 ```bash
-nfqlb init --shm=<name> --M=<m> --N=<n> --ownfw=0
+nfqlb init --shm=m-<name> --M=<m> --N=<n> --ownfw=0
 ```
+
+The segment name is the DistributionGroup name with an `m-` prefix. The prefix marks the segments the LB owns, so the startup cleanup (see [Instance Lifecycle](#nfqlb-instance-lifecycle)) can remove them without touching the segments `nfqlb flowlb` creates for itself (`ftshm`, `nfqlb-trace`) or anything else in the Pod's shared `/dev/shm`.
 
 ### Detailed Flow
 
@@ -132,7 +134,7 @@ LoadBalancerEndpointSlice (owned by DistributionGroup)
 └── spec.endpoints[].conditions → endpoint state (serving, terminating)
 
 NFQLB Instance (in-memory, per DistributionGroup)
-├── shared memory: /dev/shm/<instance-name>
+├── shared memory: /dev/shm/m-<instance-name>
 ├── targets → activated endpoints with fwmarks
 └── flows → traffic classification rules from L34Routes
 
@@ -172,7 +174,7 @@ nftables (shared across all DGs in this LB Pod)
 
 ### 3. Reconcile NFQLB Instance
 
-- Create if not exists: `nfqlb init --ownfw=0 --shm=<name> --M=<m> --N=<n>`
+- Create if not exists: `nfqlb init --ownfw=0 --shm=m-<name> --M=<m> --N=<n>`
   - `--ownfw=0`: disabled (no fwmark reserved for LB's own traffic); hardcoded constant
   - **M** (Maglev table size): `maxEndpoints × 100`
   - **N** (max endpoints): from `DistributionGroup.Spec.Maglev.MaxEndpoints` (default: 102)
@@ -221,7 +223,7 @@ nftables (shared across all DGs in this LB Pod)
   resolved. If the Gateway is not found, VIP configuration is skipped without error (the Gateway
   is watched and its creation re-enqueues affected DGs); other fetch/`SetVIPs` errors are returned.
 
-**Flow naming:** The flow name is the L34Route's metadata name (e.g., `my-http-route`). The flow is bound to its NFQLB instance via the `--target` flag which receives the DistributionGroup name.
+**Flow naming:** The flow name is the L34Route's metadata name (e.g., `my-http-route`). The flow is bound to its NFQLB instance via the `--target` flag which receives the instance's shm segment name (`m-<DistributionGroup name>`).
 
 **CIDR count limit (data plane):** An L34Route's `destinationCIDRs`/`sourceCIDRs` are passed to nfqlb as `--dsts`/`--srcs`, and nfqlb accepts at most 32 CIDRs per field per flow (`MAX_CIDRS`). Exceeding it makes the flow-set command fail, so the flow is not programmed. The L34Route webhook rejects more than 32 CIDRs per field, so the effective limit is the data-plane cap rather than the CRD `MaxItems`. See [constraints-and-limitations.md](../operations/constraints-and-limitations.md) (LB Controller item on the CIDR count limit).
 
@@ -261,6 +263,7 @@ internal/nfqlb/
 ├── nfqlb.go       # NFQueueLoadBalancer struct, AddInstance, DeleteInstance, AddTarget, DeleteTarget, AddFlow, DeleteFlow
 ├── routing.go     # createPolicyRoute, deletePolicyRoute, ensureRule, CleanupStaleRules, cleanNeighbor
 ├── offset.go      # getOffset() dynamic allocation
+├── shm.go         # Shm segment naming (m- prefix), removeStaleShm startup cleanup
 ├── validate.go    # Input validation for all CLI arguments
 ├── config.go      # nfqlbConfig, nfqlbInstanceConfig
 ├── option.go      # WithQueue, WithQLength, WithMaxTargets, WithNfqlbPath, WithFwmarkBase
@@ -269,14 +272,20 @@ internal/nfqlb/
 
 ## NFQLB Instance Lifecycle
 
+### Startup Cleanup
+
+`Start()` removes every `m-` shm segment in `/dev/shm` before it launches `nfqlb flowlb` and before `AddInstance` is allowed to run. Instance state is in memory only, so after a container restart every DistributionGroup's instance is re-created with `nfqlb init`, which truncates and rewrites the segment. The old segments are therefore never reused, and without this cleanup the segments of DistributionGroups deleted while the container was down would stay for the Pod's lifetime. The Pod's `/dev/shm` is small (a 64 MiB tmpfs by default with containerd, about 15 instances at the default `maxEndpoints`), so a few leaked segments make every later `nfqlb init` fail with `No space left on device`.
+
+Segments without the `m-` prefix are never touched: `nfqlb flowlb` creates `ftshm` and `nfqlb-trace` for itself, and `/dev/shm` is shared with the other containers of the Pod. This mirrors `CleanupStaleRules`, which removes stale policy routes at the same point. Failures are logged and startup continues.
+
 ### Instance Creation
 
 Called by `reconcileNFQLBInstance()` when a new DistributionGroup is first seen. The nfqlb shared memory instance provides the Maglev consistent hashing lookup table.
 
-**Command:** `nfqlb init --ownfw=0 --shm=<name> --M=<m> --N=<n>`
+**Command:** `nfqlb init --ownfw=0 --shm=m-<name> --M=<m> --N=<n>`
 
 **Parameters:**
-- Instance name = DistributionGroup name
+- Instance name = DistributionGroup name; shm segment name = `m-` + instance name
 - `M` = `maxEndpoints × 100` (Maglev hash table size, via `maglevMMultiplier`)
 - `N` = `maxEndpoints` from DG spec (default: 102)
 - `--ownfw=0`: disabled (no fwmark reserved for LB's own traffic); hardcoded constant
@@ -285,19 +294,22 @@ Called by `reconcileNFQLBInstance()` when a new DistributionGroup is first seen.
 **Behavior:**
 - Returns existing instance if already created (idempotent — checked in both the controller's `c.instances` map and `NFQueueLoadBalancer.instances`)
 - Fails with error if the nfqlb process is not running (`running.Load() == false`)
-- Validates name (alphanumeric, dash, underscore, dot; no leading dash; non-empty)
+- Validates name (alphanumeric, dash, underscore, dot; no leading dash; non-empty; segment name at most 255 characters, which every valid DistributionGroup name satisfies)
 - Instance tracked in `NFQueueLoadBalancer.instances` map (protected by mutex)
+- If `nfqlb init` fails, the partial segment it may leave behind (e.g. on `No space left on device`) is removed, and the instance is not tracked
 
 ### Instance Deletion
 
 Called from `cleanupDistributionGroup()` when a DG no longer belongs to this Gateway or is deleted.
 
-**Sequence:**
-1. Remove instance from `nfqlb.instances` map (under `nfqlb.mu`)
-2. `nfqlb delete --shm=<name>` — unlinks shared memory file
-3. Deactivate all targets (with policy route cleanup via `deleteTargetNoLock`)
-4. List all flows (`flow-list`) and delete those matching `user_ref == name`
-5. Uses `errors.Join` for error accumulation — all cleanup attempted regardless of individual failures
+**Sequence** (all under `nfqlb.mu`):
+1. Deactivate all targets and remove their policy routes (`deleteTargetNoLock`)
+2. List all flows (`flow-list`) and delete those matching `user_ref == m-<name>`
+3. If any target or flow step failed, return the joined errors (`errors.Join`) without unlinking the segment. The instance stays in `nfqlb.instances` and keeps its fwmark offset, so the next reconcile retries the deletion
+4. `nfqlb delete --shm=m-<name>` — unlinks the shared memory file
+5. Remove the instance from `nfqlb.instances`, which frees its offset for reuse
+
+The order matters: `nfqlb deactivate` has to map the segment, so unlinking it first would make every deactivate fail and leave the policy routes behind. Freeing the offset last stops a new DistributionGroup from getting a range that still has routes pointing at the old one's Pods.
 
 ## Offset Allocation
 
@@ -370,7 +382,7 @@ Called on every reconcile for each desired target. The nfqlb layer handles idemp
    - On `RouteReplace` failure: cleanup the rule to avoid orphaned rule pointing to empty table
 
 6. **Activate in nfqlb shared memory** (only for new/broken targets):
-   - `nfqlb activate --index=<id> --shm=<name> <fwmark>`
+   - `nfqlb activate --index=<id> --shm=m-<name> <fwmark>`
    - Writes fwmark into Maglev lookup table slot
 
 7. **Broken target tracking** (applies to errors from steps 3–6, not validation):
@@ -379,7 +391,7 @@ Called on every reconcile for each desired target. The nfqlb layer handles idemp
 
 ### DeleteTarget (Deactivation)
 
-1. `nfqlb deactivate --index=<id> --shm=<name>` — removes fwmark from Maglev table
+1. `nfqlb deactivate --index=<id> --shm=m-<name>` — removes fwmark from Maglev table
 2. Delete policy routes for all stored IPs
 3. On error: keeps target in `broken` set; on success: removes from `targets` map
 
@@ -657,7 +669,7 @@ Flow names use the L34Route resource name directly:
 flowName = <l34route-name>
 ```
 
-The flow is associated to its target NFQLB instance (one per DistributionGroup) via the `--target` flag, which receives the DistributionGroup name.
+The flow is associated to its target NFQLB instance (one per DistributionGroup) via the `--target` flag, which receives the instance's shm segment name (`m-<DistributionGroup name>`).
 
 ### L34Route → nfqlb Flow Mapping
 
@@ -666,7 +678,7 @@ The `l34RouteFlow` adapter (`internal/controller/loadbalancer/flow_adapter.go`) 
 | L34Route Spec Field | nfqlb Flag | Notes |
 |---------------------|------------|-------|
 | (route name) | `--name` | Flow identifier |
-| (DistributionGroup name) | `--target` | Shared-memory instance to use |
+| `m-` + DistributionGroup name | `--target` | Shared-memory instance to use |
 | `spec.priority` | `--prio` | Flow matching priority |
 | `spec.protocols` | `--protocols` | Comma-separated (e.g., `tcp,udp`) |
 | `spec.destinationCIDRs` | `--dsts` | Omitted if nil |
@@ -680,7 +692,7 @@ The `l34RouteFlow` adapter (`internal/controller/loadbalancer/flow_adapter.go`) 
 ```bash
 nfqlb flow-set \
     --name=my-http-route \
-    --target=my-distribution-group \
+    --target=m-my-distribution-group \
     --prio=1 \
     --protocols=tcp \
     --dsts=10.0.0.1/32,fd00::1/128 \
@@ -856,7 +868,7 @@ Refer to the [Troubleshooting Guide](../operations/troubleshooting.md#load-balan
 #### 1. Check NFQLB shared memory instances
 
 ```bash
-kubectl exec -n <ns> <sllbr-pod> -c loadbalancer -- nfqlb show --shm=<dg-name>
+kubectl exec -n <ns> <sllbr-pod> -c loadbalancer -- nfqlb show --shm=m-<dg-name>
 ```
 
 Expected: `Active` line lists fwmarks for each ready target. `M` and `N` match the DG's Maglev config.
@@ -867,7 +879,7 @@ Expected: `Active` line lists fwmarks for each ready target. `M` and `N` match t
 kubectl exec -n <ns> <sllbr-pod> -c loadbalancer -- nfqlb flow-list
 ```
 
-Expected: One flow per L34Route referencing this DG. Each flow shows `dests` (VIPs), `protocols`, `priority`, and `user_ref` (NFQLB instance name).
+Expected: One flow per L34Route referencing this DG. Each flow shows `dests` (VIPs), `protocols`, `priority`, and `user_ref` (the NFQLB shm segment, `m-<dg-name>`).
 
 #### 3. Check policy routing
 

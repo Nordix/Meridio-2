@@ -61,7 +61,7 @@ func (nfqlb *NFQueueLoadBalancer) FlowMatches(ctx context.Context) ([]FlowMatch,
 // DistributionGroup name), the number of active Maglev targets — i.e. the backends currently
 // receiving traffic.
 //
-// The count is read from `nfqlb show --shm=<name>` output (the "Active:" line reflects the
+// The count is read from `nfqlb show --shm=<shm name>` output (the "Active:" line reflects the
 // Maglev shared-memory activation state), which is the authoritative "currently serving"
 // signal — unlike the in-memory target map, which also tracks not-yet-activated and broken
 // targets (controller intent). Intended to be called lazily at metrics scrape time.
@@ -82,7 +82,7 @@ func (nfqlb *NFQueueLoadBalancer) ActiveTargets(ctx context.Context) (map[string
 
 	result := make(map[string]int, len(instances))
 	for name, instance := range instances {
-		out, err := instance.doExec(ctx, "show", fmt.Sprintf("--shm=%s", name))
+		out, err := instance.doExec(ctx, "show", fmt.Sprintf("--shm=%s", instance.shmName()))
 		if err != nil {
 			// Best-effort: skip this instance (e.g. a delete-race unlinked its shm) rather than
 			// failing the whole scrape. Logged at V(1) for troubleshooting without steady noise.

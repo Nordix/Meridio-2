@@ -28,6 +28,19 @@ const (
 	defaultQLength    = 1024
 	defaultMaxTargets = 100
 	rulePriority      = 32000
+
+	// shmPrefix is prepended to an instance (DistributionGroup) name to form
+	// the name of its nfqlb shared-memory segment. It marks the segments this
+	// package owns, so removeStaleShm can tell them apart from the segments
+	// nfqlb flowlb creates for itself (ftshm, nfqlb-trace) and from anything
+	// else in the Pod's shared /dev/shm. Two characters keep every valid
+	// DistributionGroup name (at most 253 characters) within maxShmNameLen.
+	shmPrefix = "m-"
+	// maxShmNameLen is NAME_MAX, the longest file name shm_open(3) accepts.
+	maxShmNameLen = 255
+	// defaultShmDir is where shm_open(3) creates POSIX shared-memory objects
+	// on Linux.
+	defaultShmDir = "/dev/shm"
 )
 
 // DefaultFwmarkBase is the default base fwmark value.

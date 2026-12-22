@@ -450,12 +450,12 @@ If the group is missing (custom deployment template, or a hardened OpenShift SCC
 ### Check NFQLB shared memory instances
 
 ```bash
-kubectl exec -n <ns> <sllbr-pod> -c loadbalancer -- nfqlb show --shm=<dg-name>
+kubectl exec -n <ns> <sllbr-pod> -c loadbalancer -- nfqlb show --shm=m-<dg-name>
 ```
 
 Example output:
 ```
-Shm: test-backend
+Shm: m-test-backend
   Fw: own=0
   Maglev: M=3191, N=32
    Lookup: 1 2 0 0 3 2 3 2 2 1 1 3 0 3 2 2 0 0 2 0 0 1 1 3 2...
@@ -463,14 +463,14 @@ Shm: test-backend
 ```
 
 ```
-Shm: test-backend-indirect
+Shm: m-test-backend-indirect
   Fw: own=0
   Maglev: M=3191, N=32
    Lookup: 1 2 0 0 3 2 3 2 2 1 1 3 0 3 2 2 0 0 2 0 0 1 1 3 2...
    Active: 6024(0) 6025(1) 6026(2) 6027(3)
 ```
 
-The shared-memory instance name is the DistributionGroup name (passed as `--shm`).
+The shared-memory segment name is the DistributionGroup name with an `m-` prefix (passed as `--shm`). `ls /dev/shm` in the loadbalancer container also shows `ftshm` and `nfqlb-trace`, which `nfqlb flowlb` creates for itself. At container start the LB removes every `m-` segment left by the previous container; they are re-created as the DistributionGroups are reconciled.
 
 - `M` is the Maglev hash table size (prime near `maxEndpoints × 100`), `N` is the max endpoints capacity
 - `Lookup` shows the Maglev hash table entries (target indices)
@@ -510,7 +510,7 @@ Example output:
     "::ffff:50.0.0.1/128"
   ],
   "matches_count": 289,
-  "user_ref": "test-backend-indirect"
+  "user_ref": "m-test-backend-indirect"
 },
 {
   "name": "test-route",
@@ -524,11 +524,11 @@ Example output:
     "3000::1/128"
   ],
   "matches_count": 1923,
-  "user_ref": "test-backend"
+  "user_ref": "m-test-backend"
 }]
 ```
 
-Each flow corresponds to an L34Route. The `name` is the L34Route name, `user_ref` is the NFQLB shared memory instance (the DistributionGroup name), `dests` are the VIPs from `destinationCIDRs` (IPv4 shown as IPv4-mapped IPv6), and `matches_count` tracks how many packets matched this flow.
+Each flow corresponds to an L34Route. The `name` is the L34Route name, `user_ref` is the NFQLB shared memory segment the flow targets (`m-` + the DistributionGroup name), `dests` are the VIPs from `destinationCIDRs` (IPv4 shown as IPv4-mapped IPv6), and `matches_count` tracks how many packets matched this flow.
 
 ### Check fwmark routing to targets
 
