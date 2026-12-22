@@ -74,13 +74,22 @@ func (nfqlb *NFQueueLoadBalancer) removeStaleShm() ([]string, error) {
 		if !entry.Type().IsRegular() || !strings.HasPrefix(entry.Name(), shmPrefix) {
 			continue
 		}
-		err := os.Remove(filepath.Join(nfqlb.shmDir, entry.Name()))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, fmt.Errorf("failed to remove stale shm segment %q: %w", entry.Name(), err))
+		if err := nfqlb.removeShm(entry.Name()); err != nil {
+			errs = append(errs, err)
 			continue
 		}
 		removed = append(removed, entry.Name())
 	}
 
 	return removed, errors.Join(errs...)
+}
+
+// removeShm removes the shared-memory segment called name from shmDir. A
+// segment that does not exist is not an error.
+func (nfqlb *NFQueueLoadBalancer) removeShm(name string) error {
+	err := os.Remove(filepath.Join(nfqlb.shmDir, name))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("failed to remove shm segment %q: %w", name, err)
+	}
+	return nil
 }

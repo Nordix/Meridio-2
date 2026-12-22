@@ -167,3 +167,51 @@ var _ = Describe("shm segment naming", func() {
 		Expect(err).To(MatchError(ContainSubstring("too long")))
 	})
 })
+
+var _ = Describe("AddInstance init failure", func() {
+	var (
+		dir    string
+		shmDir string
+	)
+
+	BeforeEach(func() {
+		dir = GinkgoT().TempDir()
+		shmDir = filepath.Join(dir, "shm")
+		Expect(os.Mkdir(shmDir, 0o700)).To(Succeed())
+	})
+
+	newLB := func(stub string) *NFQueueLoadBalancer {
+		lb, err := New(WithNFQLBPath(stub))
+		Expect(err).ToNot(HaveOccurred())
+		lb.shmDir = shmDir
+		lb.running.Store(true)
+		return lb
+	}
+
+	It("removes the partial segment a failed nfqlb init leaves behind", func() {
+		// Mimics `nfqlb init` running out of space on /dev/shm: part of the
+		// segment is written, then it fails.
+		stub := writeStub(dir, fmt.Sprintf(`for a in "$@"; do case "$a" in --shm=*) name="${a#--shm=}";; esac; done
+printf partial > %s/"$name"
+echo "createSharedData: No space left on device" >&2
+exit 1
+`, shmDir))
+		writeFiles(shmDir, "m-dg-other", "ftshm")
+
+		lb := newLB(stub)
+		_, err := lb.AddInstance(context.Background(), "dg-1", WithMaxTargets(4))
+		Expect(err).To(MatchError(ContainSubstring("No space left on device")))
+
+		Expect(listDir(shmDir)).To(ConsistOf("m-dg-other", "ftshm"),
+			"only the failed instance's own segment may be removed")
+		Expect(lb.instances).ToNot(HaveKey("dg-1"))
+	})
+
+	It("reports only the init error when no segment was created", func() {
+		lb := newLB("/bin/false")
+
+		_, err := lb.AddInstance(context.Background(), "dg-1", WithMaxTargets(4))
+		Expect(err).To(MatchError(HavePrefix("failed init nfqlb")))
+		Expect(err.Error()).ToNot(ContainSubstring("remove"))
+	})
+})

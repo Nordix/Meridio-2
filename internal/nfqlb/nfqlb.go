@@ -374,7 +374,14 @@ func (nfqlb *NFQueueLoadBalancer) AddInstance(ctx context.Context,
 
 	stdoutStderr, err := cmd.CombinedOutput()
 	if err != nil {
-		return nil, fmt.Errorf("failed init nfqlb ; %w; %s", err, stdoutStderr)
+		initErr := fmt.Errorf("failed init nfqlb ; %w; %s", err, stdoutStderr)
+		// A failed init can leave a partial segment behind (on ENOSPC, the part
+		// written before tmpfs filled up). The instance is not tracked, so
+		// nothing else would remove it before the next container restart.
+		if rmErr := nfqlb.removeShm(nfqlbInstance.shmName()); rmErr != nil {
+			return nil, errors.Join(initErr, rmErr)
+		}
+		return nil, initErr
 	}
 
 	nfqlb.instances[name] = nfqlbInstance

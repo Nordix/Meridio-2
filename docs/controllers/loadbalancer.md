@@ -296,6 +296,7 @@ Called by `reconcileNFQLBInstance()` when a new DistributionGroup is first seen.
 - Fails with error if the nfqlb process is not running (`running.Load() == false`)
 - Validates name (alphanumeric, dash, underscore, dot; no leading dash; non-empty; segment name at most 255 characters, which every valid DistributionGroup name satisfies)
 - Instance tracked in `NFQueueLoadBalancer.instances` map (protected by mutex)
+- If `nfqlb init` fails, the partial segment it may leave behind (e.g. on `No space left on device`) is removed, and the instance is not tracked
 
 ### Instance Deletion
 
