@@ -754,6 +754,7 @@ The `stateless-load-balancer` binary accepts the following flags:
 | `--metrics-cert-path` | `MERIDIO_METRICS_CERT_PATH` | `""` | Directory containing the metrics server TLS certificate |
 | `--metrics-cert-name` | `MERIDIO_METRICS_CERT_NAME` | `tls.crt` | Filename of the metrics server certificate |
 | `--metrics-cert-key` | `MERIDIO_METRICS_CERT_KEY` | `tls.key` | Filename of the metrics server private key |
+| `--enable-per-target-metrics` | `MERIDIO_ENABLE_PER_TARGET_METRICS` | `false` | Also count packets per target (`_lb_target_packets_total`). Has no effect unless the metrics endpoint is enabled. See [Packet and byte counters](#packet-and-byte-counters). |
 | `--enable-http2` | `MERIDIO_ENABLE_HTTP2` | `false` | Enable HTTP/2 for metrics and webhook servers |
 | `--cache-sync-timeout` | `MERIDIO_CACHE_SYNC_TIMEOUT` | `2m` | Time limit for the initial informer cache sync. Raise for large deployments — see [Scale Tuning](../operations/scale-tuning.md). `0` falls back to the controller-runtime default (2m). |
 | `--kube-api-qps` | `MERIDIO_KUBE_API_QPS` | `-1` (disabled) | Sustained client-side request rate towards the API server. Passed through to client-go's [`rest.Config.QPS`](https://pkg.go.dev/k8s.io/client-go/rest#Config). Values `<= 0` disable client-side rate limiting, relying on server-side API Priority and Fairness. Not a remedy for a slow cache sync — see [Scale Tuning](../operations/scale-tuning.md). |
@@ -987,6 +988,9 @@ re-created or the process restarts, so consume them with `rate()`/`increase()`.
 | `_lb_active_targets` | gauge | `dg` | Maglev `Active:` line from `nfqlb show` (targets currently serving, not controller intent) |
 | `_lb_nftables_vip_set_size` | gauge | — | size of the nftables VIP sets (IPv4+IPv6) |
 | `_lb_drops_total` | counter | `reason` (`no_flow`, `no_targets`) | nftables drop-accounting chain |
+| `_lb_packets_total` | counter | `dg` | packets of a DistributionGroup, counted after load balancing (nftables counter, see [Packet and byte counters](#packet-and-byte-counters)) |
+| `_lb_bytes_total` | counter | `dg` | bytes of those packets (IP packet length, including the IP header) |
+| `_lb_target_packets_total` | counter | `dg`, `target` | packets forwarded to one target. Only with `--enable-per-target-metrics`; `target` is the Maglev identifier, which is reused (see below) |
 | `_lb_policy_routes` | gauge | `ip_family` (`IPv4`, `IPv6`) | kernel policy routing rules owned by this LB |
 | `_lb_nfqueue_items` | gauge | — | `/proc/net/netfilter/nfnetlink_queue` backlog, summed over the LB's queue range |
 | `_lb_nfqueue_dropped_total` | counter | `reason` (`queue`, `user`) | same file: `queue` = queue-full drops (saturation), `user` = verdict-delivery drops (error) |
@@ -1004,7 +1008,7 @@ Two distinct patterns:
   `_lb_collector_errors_total{collector="..."}` rather than failing the whole scrape.
   So a missing data series plus a rising `collector_errors` rate means "could not
   read", not "value is zero". The `collector` values are `nfqlb`, `nftables`, `route`,
-  and `nfqueue`. A fifth value, `nfqlb_busy`, counts scrapes that skipped the nfqlb read
+  `nfqueue`, and `packet_byte`. A further value, `nfqlb_busy`, counts scrapes that skipped the nfqlb read
   because another scrape held the lock (normal with HA Prometheus or federation) — it is
   kept separate so an alert on `nfqlb` read failures is not polluted by benign overlap.
   If the `nfnetlink_queue` module is not loaded (so the proc file is absent) the nfqueue
@@ -1021,6 +1025,80 @@ Two distinct patterns:
 `_lb_drops_total` is read from a dedicated prerouting chain at priority `filter+1`,
 kept separate from the forwarding path so counting never changes a verdict. It counts
 packets dropped by the no-flow and no-targets fwmarks (`fwmarkBase+0` / `fwmarkBase+1`).
+
+### Packet and byte counters
+
+`_lb_packets_total` and `_lb_bytes_total` count what the LB forwards to each
+DistributionGroup's targets. They are only created when the metrics endpoint is
+enabled. With `--metrics-bind-address=0` no nftables object is installed and the
+packet path is unchanged.
+
+How it works: nfqlb sets a fwmark on each packet it forwards, and the mark identifies
+the target (`base + identifier`). Each DistributionGroup owns a block of marks. The chain
+`target-accounting` (prerouting, priority `filter+2`) looks the mark up in a verdict map
+and jumps to a chain that holds one counter. The work per packet is one map lookup (two
+in per-target mode). It does not depend on the number of targets, and it grows only
+logarithmically with the number of DistributionGroups, because the per-DistributionGroup
+map is an interval map.
+
+The counters sit at prerouting, so they count a packet once nfqlb has marked it, even if
+a later rule drops it.
+
+- **Per DistributionGroup**: one interval map entry covers the whole block of marks and
+  points to the chain `dg-<base>`. The entry is created with the DistributionGroup's
+  nfqlb instance and removed with it, so the counter is not affected by targets coming
+  and going.
+- **Per target (opt-in)**: with `--enable-per-target-metrics`, an exact map has one entry
+  per live target and points to the chain `fw-<mark>`. Adding or removing a target adds or
+  removes only its own counter; the others keep their values. The chains are named
+  differently from the DistributionGroup chain because the block starts at the mark of
+  target 0.
+- **Reading**: the collector reads one counter chain per series at scrape time.
+
+Things to know:
+
+- Counters start from zero when the LB container restarts, like all counters here.
+  Use `rate()` / `increase()`.
+- The `target` label is the Maglev identifier. When a backend Pod is removed its
+  identifier goes back to a free pool and a later Pod can get it, so a series can change
+  subject over time. Its counter keeps counting across that change if the new Pod gets the
+  identifier before the next reconcile. It is not a stable Pod identity.
+- A per-target counter follows the eligible targets. When a target stops being eligible, its
+  counter is removed in the same reconcile, even if deactivating the target in nfqlb failed and
+  is being retried. In that short window the target can still receive traffic that only the
+  DistributionGroup counter counts.
+- Per-target series add one series per eligible target and one nftables chain per target.
+  Leave the flag off for large DistributionGroups unless you need the breakdown.
+- Bytes are the IP packet length (IP header, transport header and payload). They do not
+  include the link-layer header.
+- A packet whose mark is outside every DistributionGroup block is not counted here. Drops
+  are counted by `_lb_drops_total`.
+- The accounting is optional. If its setup fails at startup, the LB keeps running, the
+  error is logged, and the setup is tried again on the next reconcile. Until it works, the
+  packet/byte series are absent and `_lb_collector_errors_total{collector="packet_byte"}`
+  rises. A failure to install or remove a counter is logged and retried the same way, and
+  it does not stop traffic handling. If removing a DistributionGroup's counters fails, its
+  cleanup is retried and its fwmark range stays reserved until the removal works.
+
+#### Using the counters to find problems
+
+The counters show how much traffic the LB hands to each DistributionGroup (and target),
+so they help to find where traffic stops. Read them together with the other LB metrics:
+
+| What you see | Where to look |
+| --- | --- |
+| `_lb_packets_total` for a DistributionGroup stays at 0 while its `_lb_active_targets` is above 0 | No traffic reaches the DistributionGroup. Check that the VIPs are announced by the router and that an L34Route sends traffic to it (`_lb_flow_matches_total`, `_lb_drops_total{reason="no_flow"}`). |
+| `_lb_flow_matches_total` rises but the sum of `_lb_packets_total` does not | Matched packets are not forwarded. Check `_lb_drops_total{reason="no_targets"}` (a flow matched but no target was active) and `_lb_nfqueue_dropped_total`. The two metrics have different labels (`l34route` and `dg`), so compare them as totals. |
+| With per-target metrics on, a target's `_lb_target_packets_total` stays at 0 while other targets of the same DistributionGroup receive traffic | The target may not be in use. Check `_lb_policy_routes`, `_lb_route_config_errors_total` and the LB logs. With only a few distinct flows, a target can also receive nothing by chance. |
+| The packet and byte series are absent and `_lb_collector_errors_total{collector="packet_byte"}` rises | The accounting is not set up. Check the LB logs. |
+
+Limits to keep in mind:
+
+- The counters measure what the LB hands off, not what the target receives. They cannot
+  show drops on the target or in the network after the LB.
+- They are placed after the LB's queue chain, so a packet dropped by a later rule is still
+  counted.
+- There is no latency or per-flow information.
 
 ### Minimum scrape interval
 
