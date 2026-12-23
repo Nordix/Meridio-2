@@ -50,10 +50,13 @@ counter-reset behavior are in
 | `lb_active_targets` | `gateway`, `dg` | targets currently serving (Maglev `Active:` from `nfqlb show`) |
 | `lb_nftables_vip_set_size` | `gateway` | size of the nftables VIP sets (IPv4+IPv6) |
 | `lb_drops_total` | `gateway`, `reason` (`no_flow`, `no_targets`) | drop-accounting chain |
+| `lb_packets_total` | `gateway`, `dg` | packets of a DistributionGroup, counted after load balancing |
+| `lb_bytes_total` | `gateway`, `dg` | bytes of those packets (IP packet length) |
+| `lb_target_packets_total` | `gateway`, `dg`, `target` | packets per target; only with `--enable-per-target-metrics`. `target` is the Maglev identifier, which is reused |
 | `lb_policy_routes` | `gateway`, `ip_family` (`IPv4`, `IPv6`) | kernel policy routing rules owned by this LB |
 | `lb_nfqueue_items` | `gateway` | netfilter-queue backlog (gauge; normally 0) |
 | `lb_nfqueue_dropped_total` | `gateway`, `reason` (`queue`, `user`) | queue-full (saturation) vs verdict-delivery (error) drops |
-| `lb_collector_errors_total` | `gateway`, `collector` (`nfqlb`, `nftables`, `route`, `nfqueue`, `nfqlb_busy`) | a scrape-time read failed; the series it would read is absent for that scrape. `nfqlb_busy` is a benign concurrent-scrape skip rather than a failure, so exclude it from alerts |
+| `lb_collector_errors_total` | `gateway`, `collector` (`nfqlb`, `nftables`, `route`, `nfqueue`, `packet_byte`, `nfqlb_busy`) | a scrape-time read failed; the series it would read is absent for that scrape. `nfqlb_busy` is a benign concurrent-scrape skip rather than a failure, so exclude it from alerts |
 | `lb_route_config_errors_total` | `gateway`, `reason` (`route_config`, `vip_config`) | failed data-plane config op in the reconcile path |
 
 Most are read fresh at scrape time; the two `*_errors_total` are counted where the
@@ -82,6 +85,11 @@ give the LB a different number, e.g. `:8444`:
           containerPort: 8444
           protocol: TCP
 ```
+
+To also get `lb_target_packets_total` (one series per target), add
+`--enable-per-target-metrics` to the same `args`. It is off by default because it adds a
+series and an nftables chain per target; see
+[Packet and byte counters](../../controllers/loadbalancer.md#packet-and-byte-counters).
 
 A `PodMonitor` matches its port **by name** across all containers in the Pod. So if the
 router and LB container ports are **both** named `metrics` (on their distinct numbers),
@@ -173,7 +181,7 @@ TLS and adoption. LB-specific:
 | Symptom | Cause |
 | --- | --- |
 | `lb_nfqueue_*` absent, `lb_collector_errors_total{collector="nfqueue"}` rising | the LB cannot read `/proc/net/netfilter/nfnetlink_queue` — the Pod is missing `supplementalGroups: [0]` (custom template, or an OpenShift SCC that strips it). See step 1 above |
-| a data series absent with `lb_collector_errors_total{collector="..."}` rising | that collector's scrape-time read failed; the `collector` label says which source (`nfqlb`, `nftables`, `route`, `nfqueue`). `nfqlb_busy` is a benign concurrent-scrape skip, not a read failure — do not alert on it |
+| a data series absent with `lb_collector_errors_total{collector="..."}` rising | that collector's scrape-time read failed; the `collector` label says which source (`nfqlb`, `nftables`, `route`, `nfqueue`, `packet_byte`). `nfqlb_busy` is a benign concurrent-scrape skip, not a read failure — do not alert on it |
 | `lb_route_config_errors_total` rising | a data-plane config op failed in the reconcile path; check the `reason` (`route_config` / `vip_config`) and the loadbalancer container's NET_ADMIN capability |
 | both LB and router metrics DOWN together | if one PodMonitor scrapes both containers (shared `metrics` port name), a single endpoint failure marks both down. Separate PodMonitors (distinct port names) decouple them |
 

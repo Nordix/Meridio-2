@@ -29,13 +29,14 @@ import (
 )
 
 const (
-	preroutingChainName      = "prerouting"
-	outputChainName          = "output"
-	pmtudChainName           = "snat-local"
-	dropAccountingChainName  = "drop-accounting"
-	primaryGuardFwdChainName = "primary-egress-guard-forward"
-	ipv4VIPSetName           = "ipv4-vips"
-	ipv6VIPSetName           = "ipv6-vips"
+	preroutingChainName       = "prerouting"
+	outputChainName           = "output"
+	pmtudChainName            = "snat-local"
+	dropAccountingChainName   = "drop-accounting"
+	targetAccountingChainName = "target-accounting"
+	primaryGuardFwdChainName  = "primary-egress-guard-forward"
+	ipv4VIPSetName            = "ipv4-vips"
+	ipv6VIPSetName            = "ipv6-vips"
 )
 
 // Manager manages nftables rules for VIP traffic.
@@ -59,6 +60,12 @@ type Manager struct {
 	ipv4OutRule     *nftables.Rule
 	ipv6OutRule     *nftables.Rule
 	conn            *nftables.Conn
+
+	// metricsEnabled gates the target-accounting chain and counters. When false (metrics
+	// disabled), no accounting objects are created and the counter methods are no-ops, so the
+	// traffic path pays nothing for counters nothing reads.
+	metricsEnabled bool
+	acct           accounting // what is installed in the accounting chain (see counters.go)
 }
 
 const sharedTableName = "meridio-lb" // Shared table for all DistributionGroups
@@ -69,7 +76,10 @@ const sharedTableName = "meridio-lb" // Shared table for all DistributionGroups
 // primaryIfindex is the ifindex of the LB Pod's primary (default CNI) network interface.
 // Forwarded packets egressing on it are counted and dropped (see
 // createPrimaryEgressGuardForwardChain). 0 skips the guard chain.
-func NewManager(queueNum, queueTotal uint16, nolbFwmark, notargetsFwmark, primaryIfindex uint32) (*Manager, error) {
+//
+// metricsEnabled controls whether the per-DistributionGroup / per-target packet-byte accounting
+// chain and counters are installed; when false the traffic path carries no accounting objects.
+func NewManager(queueNum, queueTotal uint16, nolbFwmark, notargetsFwmark, primaryIfindex uint32, metricsEnabled bool) (*Manager, error) {
 	return &Manager{
 		tableName:       sharedTableName,
 		queueNum:        queueNum,
@@ -77,6 +87,7 @@ func NewManager(queueNum, queueTotal uint16, nolbFwmark, notargetsFwmark, primar
 		nolbFwmark:      nolbFwmark,
 		notargetsFwmark: notargetsFwmark,
 		primaryIfindex:  primaryIfindex,
+		metricsEnabled:  metricsEnabled,
 		conn:            &nftables.Conn{},
 	}, nil
 }
@@ -108,6 +119,8 @@ func (m *Manager) Setup() error {
 	if err := m.createPrimaryEgressGuardForwardChain(); err != nil {
 		return err
 	}
+	// The packet-byte accounting chain is not created here: it is optional, so its failure must
+	// not stop the LB. The caller runs SetupAccounting after Setup (see counters.go).
 	return nil
 }
 

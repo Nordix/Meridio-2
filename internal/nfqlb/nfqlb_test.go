@@ -238,6 +238,15 @@ var _ = Describe("QueueRange", func() {
 	})
 })
 
+var _ = Describe("FwmarkRange", func() {
+	It("returns the instance offset as base and maxTargets as count", func() {
+		inst := &Instance{nfqlbInstanceConfig: &nfqlbInstanceConfig{maxTargets: 32}, offset: 5002}
+		base, count := inst.FwmarkRange()
+		Expect(base).To(Equal(5002))
+		Expect(count).To(Equal(32))
+	})
+})
+
 // DeleteInstance must clean up targets (and their policy routes) and flows
 // before unlinking the shm segment, and must only release the instance's
 // fwmark offset once all of that succeeded.

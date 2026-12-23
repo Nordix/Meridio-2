@@ -60,6 +60,9 @@ All names take the `--metrics-prefix` prefix, default `meridio_2`.
 | `lb_active_targets` | `gateway`, `dg` | stateless-load-balancer |
 | `lb_nftables_vip_set_size` | `gateway` | stateless-load-balancer |
 | `lb_drops_total` | `gateway`, `reason` | stateless-load-balancer |
+| `lb_packets_total` | `gateway`, `dg` | stateless-load-balancer |
+| `lb_bytes_total` | `gateway`, `dg` | stateless-load-balancer |
+| `lb_target_packets_total` | `gateway`, `dg`, `target` | stateless-load-balancer |
 | `lb_policy_routes` | `gateway`, `ip_family` | stateless-load-balancer |
 | `lb_nfqueue_items` | `gateway` | stateless-load-balancer |
 | `lb_nfqueue_dropped_total` | `gateway`, `reason` | stateless-load-balancer |

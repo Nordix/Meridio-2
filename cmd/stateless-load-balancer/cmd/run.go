@@ -243,6 +243,8 @@ func runLoadBalancer(cfg *config.LoadBalancerConfig) error {
 		Readiness:        readinessMgr,
 		ConfigErrors:     configErrors, // typed-nil when metrics disabled; Inc is nil-safe
 		PrimaryIfindex:   primaryIfindex,
+		MetricsEnabled:   commonmetrics.Enabled(cfg.MetricsAddr),
+		PerTargetMetrics: cfg.PerTargetMetrics,
 	}
 	if err := lbController.SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "failed to setup controller")
@@ -361,6 +363,16 @@ func registerLBMetrics(
 		nftCollector := lbmetrics.NewNftablesCollector(nftReader, cfg.GatewayName, cfg.MetricsPrefix, collectorErrors)
 		if err := ctrlmetrics.Registry.Register(nftCollector); err != nil {
 			return fmt.Errorf("register nftables collector: %w", err)
+		}
+	}
+
+	// Packet/byte collector: reads per-DG (and opt-in per-target) forwarded totals from the
+	// target-accounting chain via an adapter that snapshots the controller's range mapping under
+	// its lock. Nil when the manager does not support the read (test fake) — then skip it.
+	if pbReader := lbController.PacketByteReader(); pbReader != nil {
+		pbCollector := lbmetrics.NewPacketByteCollector(pbReader, cfg.GatewayName, cfg.MetricsPrefix, collectorErrors)
+		if err := ctrlmetrics.Registry.Register(pbCollector); err != nil {
+			return fmt.Errorf("register packet/byte collector: %w", err)
 		}
 	}
 
