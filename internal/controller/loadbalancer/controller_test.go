@@ -90,6 +90,7 @@ func newTestLBEPS(dg *meridio2v1alpha1.DistributionGroup, endpoints []meridio2v1
 type mockNFQLB struct {
 	instances  map[string]*mockNFQLBInstance
 	fwmarkBase int
+	nextOffset int // fwmark base handed to the next instance (first one: fwmarkBase+2)
 	// deleteInstanceErr, when set, is returned by DeleteInstance instead of
 	// succeeding, without removing the instance from m.instances — mirroring
 	// the real NFQueueLoadBalancer, which keeps a failed deletion's instance
@@ -97,19 +98,26 @@ type mockNFQLB struct {
 	deleteInstanceErr error
 }
 
+// mockFwmarkCount is the size of the fwmark range the mock gives each instance.
+const mockFwmarkCount = 32
+
 func newMockNFQLB() *mockNFQLB {
 	return &mockNFQLB{
 		instances:  make(map[string]*mockNFQLBInstance),
 		fwmarkBase: nfqlb.DefaultFwmarkBase,
+		nextOffset: nfqlb.DefaultFwmarkBase + 2,
 	}
 }
 
 func (m *mockNFQLB) AddInstance(_ context.Context, name string, _ ...nfqlb.InstanceOption) (nfqlbInstance, error) {
 	inst := &mockNFQLBInstance{
-		name:    name,
-		flows:   make(map[string]nfqlb.Flow),
-		targets: make(map[int][]string),
+		name:        name,
+		flows:       make(map[string]nfqlb.Flow),
+		targets:     make(map[int][]string),
+		fwmarkBase:  m.nextOffset,
+		fwmarkCount: mockFwmarkCount,
 	}
+	m.nextOffset += mockFwmarkCount
 	m.instances[name] = inst
 	return inst, nil
 }
