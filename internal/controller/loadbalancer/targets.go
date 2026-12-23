@@ -157,6 +157,22 @@ func (c *Controller) reconcileTargets(ctx context.Context, distGroup *meridio2v1
 		}
 	}
 
+	// Reconcile the per-target packet counters (opt-in; the per-DG counter is installed with the
+	// instance). The fwmark range comes from the nfqlb instance and is stable across target
+	// churn. A failure here is logged but NOT joined into errFinal: counters are observability,
+	// not data path, so a persistent failure must not drive a requeue loop. The next reconcile
+	// retries.
+	if c.MetricsEnabled && c.PerTargetMetrics {
+		base, count := service.FwmarkRange()
+		targetIDs := make(map[int]struct{}, len(newTargets))
+		for id := range newTargets {
+			targetIDs[id] = struct{}{}
+		}
+		if err := c.nftManager.ReconcileTargetCounters(base, count, targetIDs); err != nil {
+			logr.Error(err, "Failed to reconcile per-target packet counters", "distGroup", distGroup.Name)
+		}
+	}
+
 	// Commit c.targets: identifiers from newTargets ∪ failed-delete IDs.
 	// This ensures next reconcile retries DeleteTarget for failed deletions
 	// and retries AddTarget for failed additions (idempotent).

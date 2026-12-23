@@ -21,6 +21,7 @@ import (
 
 	meridio2v1alpha1 "github.com/nordix/meridio-2/api/v1alpha1"
 	"github.com/nordix/meridio-2/internal/nfqlb"
+	nftablesmanager "github.com/nordix/meridio-2/internal/nftables"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
@@ -39,7 +40,10 @@ func (c *Controller) reconcileNFQLBInstance(ctx context.Context, distGroup *meri
 	}
 
 	// Check if service already exists
-	if _, exists := c.instances[distGroup.Name]; exists {
+	if existing, exists := c.instances[distGroup.Name]; exists {
+		// Installing the per-DG counter is idempotent, so retry here in case an earlier
+		// attempt failed.
+		c.ensureDGCounters(ctx, distGroup.Name, existing)
 		return nil
 	}
 
@@ -59,8 +63,28 @@ func (c *Controller) reconcileNFQLBInstance(ctx context.Context, distGroup *meri
 
 	c.instances[distGroup.Name] = service
 	c.targets[distGroup.Name] = make(map[int]struct{})
+	c.ensureDGCounters(ctx, distGroup.Name, service)
 
 	logr.Info("Created NFQLB service", "distGroup", distGroup.Name, "maxTargets", n)
 
 	return nil
+}
+
+// ensureDGCounters installs the per-DG packet/byte counter for the instance's fwmark range and
+// records the range for the metric read. It does nothing when metrics are disabled. A failure is
+// logged but not returned: counters are observability, not data path, so a failure must not block
+// the instance or drive a requeue loop. The next reconcile retries. The caller holds c.mu.
+func (c *Controller) ensureDGCounters(ctx context.Context, distGroupName string, instance nfqlbInstance) {
+	if !c.MetricsEnabled {
+		return
+	}
+	base, count := instance.FwmarkRange()
+	if err := c.nftManager.InstallDGCounters(base, count); err != nil {
+		log.FromContext(ctx).Error(err, "Failed to install packet/byte counters", "distGroup", distGroupName)
+		return
+	}
+	if c.dgRanges == nil {
+		c.dgRanges = make(map[string]nftablesmanager.DGRange)
+	}
+	c.dgRanges[distGroupName] = nftablesmanager.DGRange{Base: base, Count: count}
 }

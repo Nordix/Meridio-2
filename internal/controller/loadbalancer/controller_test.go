@@ -132,7 +132,11 @@ type mockNFQLBInstance struct {
 	flows        map[string]nfqlb.Flow
 	targets      map[int][]string
 	addTargetErr error // when set, AddTarget returns this error
+	fwmarkBase   int   // FwmarkRange base (0 unless set)
+	fwmarkCount  int   // FwmarkRange count (0 unless set)
 }
+
+func (m *mockNFQLBInstance) FwmarkRange() (int, int) { return m.fwmarkBase, m.fwmarkCount }
 
 func (m *mockNFQLBInstance) AddFlow(_ context.Context, flow nfqlb.Flow) error {
 	if m.flows == nil {
@@ -199,14 +203,14 @@ var _ = Describe("LoadBalancer Controller", func() {
 			GatewayNamespace: namespace,
 			NFQLB:            mockNfqlb,
 			Readiness:        readiness.NewManager(""),
-			NftManagerFactory: func(queueNum, queueTotal uint16, nolbFwmark, notargetsFwmark, primaryIfindex uint32) (nftablesManager, error) {
+			NftManagerFactory: func(queueNum, queueTotal uint16, nolbFwmark, notargetsFwmark, primaryIfindex uint32, metricsEnabled bool) (nftablesManager, error) {
 				return newMockNftablesManager(), nil
 			},
 		}
 
 		// Initialize shared nftManager
 		var err error
-		controller.nftManager, err = controller.NftManagerFactory(0, 4, uint32(nfqlb.DefaultFwmarkBase), uint32(nfqlb.DefaultFwmarkBase+1), 0)
+		controller.nftManager, err = controller.NftManagerFactory(0, 4, uint32(nfqlb.DefaultFwmarkBase), uint32(nfqlb.DefaultFwmarkBase+1), 0, true)
 		Expect(err).ToNot(HaveOccurred())
 	})
 

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -63,11 +64,18 @@ type Controller struct {
 	GatewayNamespace  string
 	NFQLB             nfqlbManager
 	Readiness         *readiness.Manager
-	NftManagerFactory func(queueNum, queueTotal uint16, nolbFwmark, notargetsFwmark, primaryIfindex uint32) (nftablesManager, error)
+	NftManagerFactory func(queueNum, queueTotal uint16, nolbFwmark, notargetsFwmark, primaryIfindex uint32, metricsEnabled bool) (nftablesManager, error)
 
 	// PrimaryIfindex is the ifindex of the LB Pod's primary (default CNI) network interface,
 	// used by the nftables primary egress guard. 0 skips the guard chain.
 	PrimaryIfindex uint32
+
+	// MetricsEnabled is true when the metrics endpoint is on (--metrics-bind-address != 0). It
+	// gates the packet-byte accounting: when false, no accounting chain/counters are installed and
+	// the traffic path pays nothing.
+	MetricsEnabled bool
+	// PerTargetMetrics enables the opt-in per-target packet counters (--enable-per-target-metrics).
+	PerTargetMetrics bool
 
 	// ConfigErrors counts failed data-plane config operations by reason. Nil-safe: when metrics
 	// are disabled, leave it as a typed-nil *loadbalancer.ConfigErrors (Inc no-ops on a nil
@@ -79,6 +87,7 @@ type Controller struct {
 	nftManager  nftablesManager                                  // Shared nftables manager for all DGs
 	targets     map[string]map[int]struct{}                      // key: DistributionGroup name -> active identifiers
 	flows       map[string]map[string]*meridio2v1alpha1.L34Route // key: DistributionGroup name -> L34Route name
+	dgRanges    map[string]nftablesmanager.DGRange               // key: DistributionGroup name -> fwmark range (owned here under mu; read by the scrape adapter)
 	currentVIPs []string                                         // Currently configured VIPs (to avoid redundant updates)
 }
 
@@ -89,6 +98,19 @@ type nftablesManager interface {
 	Setup() error
 	SetVIPs(cidrs []string) error
 	Cleanup() error
+	// Packet-byte accounting. SetupAccounting is optional and idempotent: a failure is logged by
+	// the caller and InstallDGCounters retries it. The per-DG counter lives as long as the DG's nfqlb instance
+	// (InstallDGCounters / RemoveDGCounters); per-target counters follow the DG's targets
+	// (ReconcileTargetCounters, opt-in). All are no-ops when metrics are disabled (the Manager
+	// carries no accounting objects then).
+	SetupAccounting() error
+	InstallDGCounters(base, count int) error
+	RemoveDGCounters(base, count int) error
+	ReconcileTargetCounters(base, count int, ids map[int]struct{}) error
+	// PacketByteCounts reads per-DG (and, in per-target mode, per-target) forwarded totals. The
+	// DG<->fwmark-range mapping is passed in by the caller (the controller owns it under mu); the
+	// Manager keeps no mutable range state of its own.
+	PacketByteCounts(ranges map[string]nftablesmanager.DGRange) (perDG map[string]nftablesmanager.Counts, perTarget map[nftablesmanager.DGTarget]nftablesmanager.Counts, err error)
 }
 
 // configErrorRecorder records failed data-plane config operations by reason (see
@@ -108,6 +130,42 @@ func (c *Controller) NftablesReader() lbmetrics.NftablesReader {
 		return r
 	}
 	return nil
+}
+
+// PacketByteReader exposes the per-DG packet/byte metrics read as a scrape-time source. It returns
+// an adapter (not the raw manager) that, on each read, snapshots the controller's
+// DG<->fwmark-range mapping under c.mu and passes it to the manager's PacketByteCounts. This keeps
+// the range mapping race-free: the controller mutates it under c.mu in the reconcile path, and the
+// scrape reads a locked snapshot — the Manager itself holds no range state. Returns nil when the
+// manager does not support the read (e.g. a test fake); run.go then skips the packet/byte
+// collector. Must be called after SetupWithManager.
+func (c *Controller) PacketByteReader() lbmetrics.PacketByteReader {
+	if _, ok := c.nftManager.(packetByteCounter); !ok {
+		return nil
+	}
+	return &packetByteReadAdapter{c: c}
+}
+
+// packetByteCounter is the manager-side read the adapter delegates to (parameterized by the range
+// mapping the controller owns).
+type packetByteCounter interface {
+	PacketByteCounts(ranges map[string]nftablesmanager.DGRange) (map[string]nftablesmanager.Counts, map[nftablesmanager.DGTarget]nftablesmanager.Counts, error)
+}
+
+// packetByteReadAdapter binds the controller's locked range snapshot to the manager's
+// parameterized read, satisfying lbmetrics.PacketByteReader (arg-less).
+type packetByteReadAdapter struct{ c *Controller }
+
+func (a *packetByteReadAdapter) PacketByteCounts() (map[string]nftablesmanager.Counts, map[nftablesmanager.DGTarget]nftablesmanager.Counts, error) {
+	// Snapshot the range mapping under c.mu so a concurrent reconcile write cannot race the read
+	// (a concurrent map read+write would crash the process).
+	a.c.mu.Lock()
+	ranges := make(map[string]nftablesmanager.DGRange, len(a.c.dgRanges))
+	maps.Copy(ranges, a.c.dgRanges)
+	counter := a.c.nftManager.(packetByteCounter)
+	a.c.mu.Unlock()
+
+	return counter.PacketByteCounts(ranges)
 }
 
 const (
@@ -232,9 +290,29 @@ func (c *Controller) cleanupDistributionGroup(ctx context.Context, distGroupName
 	// mean nothing ever calls DeleteInstance again for this DG (reconcileNFQLBInstance
 	// only acts when the DG is absent from c.instances, and a deleted DG never
 	// reappears to re-trigger creation).
-	if _, exists := c.instances[distGroupName]; exists {
+	if instance, exists := c.instances[distGroupName]; exists {
 		logr.Info("Deleting NFQLB service", "distGroup", distGroupName)
-		if err := c.NFQLB.DeleteInstance(ctx, distGroupName); err != nil {
+		// Remove this DG's packet/byte counters + range mapping (shared table, so this is per-DG
+		// cleanup, not a table teardown). No-op when metrics are disabled.
+		//
+		// This must succeed before DeleteInstance: DeleteInstance frees the fwmark range, and a
+		// new instance can get the same range while the old counters still exist. If removal
+		// fails, keep the instance (and so its range) and retry the whole cleanup. Removal is
+		// idempotent, so the retry is safe.
+		countersRemoved := true
+		if c.MetricsEnabled {
+			base, count := instance.FwmarkRange()
+			if err := c.nftManager.RemoveDGCounters(base, count); err != nil {
+				logr.Error(err, "Failed to remove packet/byte counters, will retry", "distGroup", distGroupName)
+				errs = append(errs, fmt.Errorf("failed to remove packet/byte counters for %q: %w", distGroupName, err))
+				countersRemoved = false
+			} else {
+				delete(c.dgRanges, distGroupName) // under c.mu; drop this DG's range from the metric read
+			}
+		}
+		if !countersRemoved {
+			// Skip DeleteInstance; the error above requeues the DG.
+		} else if err := c.NFQLB.DeleteInstance(ctx, distGroupName); err != nil {
 			logr.Error(err, "Failed to delete NFQLB service, will retry", "distGroup", distGroupName)
 			errs = append(errs, fmt.Errorf("failed to delete NFQLB service for %q: %w", distGroupName, err))
 		} else {
@@ -371,9 +449,9 @@ func (c *Controller) SetupWithManager(mgr ctrl.Manager) error {
 	var err error
 	nolb, notargets := c.NFQLB.DropFwmarks()
 	if c.NftManagerFactory != nil {
-		c.nftManager, err = c.NftManagerFactory(0, 4, uint32(nolb), uint32(notargets), c.PrimaryIfindex)
+		c.nftManager, err = c.NftManagerFactory(0, 4, uint32(nolb), uint32(notargets), c.PrimaryIfindex, c.MetricsEnabled)
 	} else {
-		c.nftManager, err = nftablesmanager.NewManager(0, 4, uint32(nolb), uint32(notargets), c.PrimaryIfindex)
+		c.nftManager, err = nftablesmanager.NewManager(0, 4, uint32(nolb), uint32(notargets), c.PrimaryIfindex, c.MetricsEnabled)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to create nftables manager: %w", err)
@@ -384,6 +462,12 @@ func (c *Controller) SetupWithManager(mgr ctrl.Manager) error {
 	// may still advertise VIPs. Setup is idempotent, so the next start repairs a partial table.
 	if err := c.nftManager.Setup(); err != nil {
 		return fmt.Errorf("failed to setup nftables: %w", err)
+	}
+
+	// The packet/byte accounting is optional: a failure must not stop the LB. It is logged here and
+	// retried by the next InstallDGCounters; until it works the packet/byte read reports an error.
+	if err := c.nftManager.SetupAccounting(); err != nil {
+		log.Log.WithName("loadbalancer").Error(err, "Failed to set up packet/byte accounting, will retry on the next reconcile")
 	}
 
 	// Register field indexer for LoadBalancerEndpointSlice lookups by DG name.

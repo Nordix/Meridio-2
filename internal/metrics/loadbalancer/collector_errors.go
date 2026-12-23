@@ -26,10 +26,11 @@ type errorRecorder interface {
 
 // Collector label values for CollectorErrors (which lazy collector hit a read error).
 const (
-	CollectorNftables = "nftables"
-	CollectorRoute    = "route"
-	CollectorNfqlb    = "nfqlb"
-	CollectorNfqueue  = "nfqueue"
+	CollectorNftables   = "nftables"
+	CollectorRoute      = "route"
+	CollectorNfqlb      = "nfqlb"
+	CollectorNfqueue    = "nfqueue"
+	CollectorPacketByte = "packet_byte"
 	// CollectorNfqlbBusy counts scrapes that skipped the nfqlb read because another scrape held
 	// the lock (TryLock miss). It is a separate value from CollectorNfqlb so a benign
 	// concurrent-scrape skip (normal with HA Prometheus or federation) is not conflated with a
@@ -38,7 +39,7 @@ const (
 )
 
 // collectors lists the valid collector label values, used to pre-initialize series to 0.
-var collectors = []string{CollectorNftables, CollectorRoute, CollectorNfqlb, CollectorNfqueue, CollectorNfqlbBusy}
+var collectors = []string{CollectorNftables, CollectorRoute, CollectorNfqlb, CollectorNfqueue, CollectorPacketByte, CollectorNfqlbBusy}
 
 // CollectorErrors is a push-style counter of scrape-time read failures in the LB's lazy
 // collectors (<prefix>_lb_collector_errors_total, labels: gateway, collector).

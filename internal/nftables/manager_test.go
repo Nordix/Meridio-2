@@ -30,7 +30,7 @@ import (
 )
 
 func TestNewManager(t *testing.T) {
-	mgr, err := NewManager(0, 4, uint32(nfqlb.DefaultFwmarkBase), uint32(nfqlb.DefaultFwmarkBase+1), 1)
+	mgr, err := NewManager(0, 4, uint32(nfqlb.DefaultFwmarkBase), uint32(nfqlb.DefaultFwmarkBase+1), 1, true)
 	assert.NoError(t, err)
 	assert.NotNil(t, mgr)
 	assert.Equal(t, "meridio-lb", mgr.tableName)
