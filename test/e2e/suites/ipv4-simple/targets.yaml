@@ -29,19 +29,22 @@ spec:
         args:
         - |
           touch /tmp/ready ;
-          screen -d -m bash -c "./ctraffic -server -address [::]:5000" ;
-          screen -d -m bash -c "./ctraffic -server -udp -address [::]:5001" ;
+          ./ctraffic -server -address [::]:5000 >/dev/null 2>&1 &
+          ./ctraffic -server -udp -address [::]:5001 >/dev/null 2>&1 &
           trap 'exit 0' TERM; sleep infinity & wait
         # File-based readiness: pod is Ready while /tmp/ready exists. E2E tests
         # can flip a running pod to NotReady (without a rollout) by removing the
         # file via kubectl exec, then restore it by re-creating the file.
         # periodSeconds: 2 + failureThreshold: 3 (the default, set explicitly)
         # give ~6s to detect NotReady and ~2s to recover — well within the
-        # tests' Eventually timeouts.
+        # tests' Eventually timeouts. The probe also requires the ctraffic
+        # servers to listen (tcp 5000, udp 5001), so a starting Pod is not
+        # Ready, hence not sent traffic, before they are up.
         readinessProbe:
           exec:
-            command: ["cat", "/tmp/ready"]
+            command: ["/bin/bash", "-c", "cat /tmp/ready && ss -H -ltn 'sport = :5000' | grep -q . && ss -H -lun 'sport = :5001' | grep -q ."]
           periodSeconds: 2
+          timeoutSeconds: 5
           failureThreshold: 3
         securityContext:
           runAsNonRoot: true

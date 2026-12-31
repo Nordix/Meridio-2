@@ -29,8 +29,16 @@ spec:
         command: ["/bin/bash", "-c"]
         args:
         - |
-          screen -d -m bash -c "./ctraffic -server -address [::]:5000" ;
+          ./ctraffic -server -address [::]:5000 >/dev/null 2>&1 &
           trap 'exit 0' TERM; sleep infinity & wait
+        # Ready only once the ctraffic servers listen. Without this the pod is
+        # Ready as soon as the container starts and tests can send traffic
+        # before the servers are up (connections are refused).
+        readinessProbe:
+          exec:
+            command: ["/bin/bash", "-c", "ss -H -ltn 'sport = :5000' | grep -q ."]
+          periodSeconds: 1
+          timeoutSeconds: 5
         securityContext:
           runAsNonRoot: true
           capabilities:
