@@ -29,8 +29,8 @@ spec:
         args:
         - |
           touch /tmp/ready ;
-          screen -d -m bash -c "./ctraffic -server -address [::]:5000" ;
-          screen -d -m bash -c "./ctraffic -server -udp -address [::]:5001" ;
+          ./ctraffic -server -address [::]:5000 >/dev/null 2>&1 &
+          ./ctraffic -server -udp -address [::]:5001 >/dev/null 2>&1 &
           trap 'exit 0' TERM; sleep infinity & wait
         # File-based readiness: pod is Ready while /tmp/ready exists. E2E tests
         # can flip a running pod to NotReady (without a rollout) by removing the
